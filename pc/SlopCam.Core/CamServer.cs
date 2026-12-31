@@ -1,0 +1,455 @@
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace SlopCam.Core;
+
+public enum ServerMessage : byte { VideoFrame = 1, Status = 2, Clip = 4, Chunk = 5 }
+public enum ClientMessage : byte { Settings = 1, Alive = 2, Calibrate = 3, Record = 4, Photo = 5, Fetch = 6, Got = 7, Freecam = 8, UseTcp = 9 }
+
+/// <summary>What the phone needs to tell its user. Field names are part of the protocol.</summary>
+public record CamStatus(string Video, bool GameFound, bool Focused, bool InputEnabled, string? Encoder,
+    string Calibration, bool Calibrated, string Freecam, string Recording, double ZoomShift, double Shown);
+
+/// <summary>A recording or photo, as the phone hears about it.</summary>
+public record ClipNews(uint Id, string Stage, bool Photo, long Size, double Seconds);
+
+/// <summary>Accepts one phone at a time. Messages and clips use TCP; live video and controls use UDP on the same port.</summary>
+public sealed class CamServer : IAsyncDisposable
+{
+    public const int DefaultPort = 47800;
+    public const byte Version = 2;
+    static readonly byte[] Hello = [.. "SLOP"u8, Version];
+    static readonly TimeSpan ControlTimeout = TimeSpan.FromMilliseconds(300), PhoneTimeout = TimeSpan.FromSeconds(8);
+    /// <summary>A recording outlives a lost connection by this much, so that a hiccup does not end it.</summary>
+    static readonly TimeSpan RecordingGrace = TimeSpan.FromSeconds(30);
+    static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) } };
+
+    readonly CancellationTokenSource _stop = new();
+    readonly GameWindow _game;
+    readonly WindowsInputSink _sink;
+    readonly InputMapper _mapper;
+    readonly object _inputGate = new();
+    readonly TcpListener _tcp;
+    readonly Socket _udp;
+    readonly List<Task> _loops = [];
+    volatile Session? _session;
+    volatile byte[] _pairingKey;
+    volatile bool _inputEnabled = true;
+    readonly BitrateGovernor _governor = new(new VideoSettings().Mbps);
+    (int W, int H) _size;
+    long _lastControl, _phoneLeft;
+    bool _driving;
+
+    /// <summary>How the game answers to the mouse, or null until somebody measured it.</summary>
+    public Tuning? Tuning
+    {
+        get => _tuning;
+        set { lock (_inputGate) { _tuning = value; _mapper.Tuning = value ?? new(); } }
+    }
+    Tuning? _tuning;
+    /// <summary>Raised with freshly measured values, so that they can be kept.</summary>
+    public event Action<Tuning>? Calibrated;
+    volatile string _calibration = "idle"; // idle, running, done, failed
+
+    public VideoPipeline Video { get; }
+    public ClipStudio Clips { get; }
+    public FreecamGate Freecam { get; }
+    public FrameMeter Meter { get; }
+    /// <summary>Whether recordings stay on the PC once the phone has them.</summary>
+    public bool KeepCopies { get; set; } = true;
+    public int Port { get; }
+    public string? PhoneAddress => _session?.Address;
+    /// <summary>How many control packets were accepted; for diagnostics.</summary>
+    public long ControlPackets { get; private set; }
+    public LinkReport LastReport { get; private set; }
+    public event Action? Changed;
+
+    /// <param name="clipFolder">Where recordings are written.</param>
+    public CamServer(byte[] pairingKey, GameWindow game, int port = DefaultPort, string? clipFolder = null)
+    {
+        _pairingKey = pairingKey;
+        _game = game;
+        _sink = new WindowsInputSink(game);
+        _mapper = new InputMapper(_sink);
+        _tcp = new TcpListener(IPAddress.Any, port);
+        _tcp.Start(16);
+        Port = ((IPEndPoint)_tcp.LocalEndpoint).Port;
+        _udp = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp) { SendBufferSize = 1 << 20, ReceiveBufferSize = 1 << 18 };
+        _udp.Bind(new IPEndPoint(IPAddress.Any, Port));
+        const int sioUdpConnReset = -1744830452; // otherwise a phone that vanished breaks the next receive
+        _udp.IOControl(sioUdpConnReset, [0], null);
+
+        Meter = new FrameMeter(game);
+        Freecam = new FreecamGate(game, _sink);
+        Freecam.Changed += () =>
+        {
+            lock (_inputGate) { if (Freecam.State == FreecamState.On) _mapper.FreshFreecam(); else ReleaseLocked(); }
+            Changed?.Invoke();
+        };
+        Video = new VideoPipeline(game);
+        Clips = new ClipStudio(Video, clipFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "SlopCam"));
+        Clips.Changed += c => { _session?.Send(ServerMessage.Clip, News(c)); Changed?.Invoke(); };
+        Video.Started += (w, h) => { _size = (w, h); _session?.NewStream(); };
+        Video.Frame += f =>
+        {
+            if (_session is not { } s) return;
+            bool sent = s.SendFrame(f, _size.W, _size.H, Video.Mbps, Video.Settings.Fps);
+            if (!sent && !f.IsKey) Video.Refresh();
+            if (s.OverTcp)
+            {
+                lock (_governor) _governor.Sample(Environment.TickCount64 / 1000.0, s.BacklogMs, 0, !sent);
+                Video.Mbps = _governor.Mbps;
+            }
+        };
+        Video.StateChanged += () => Changed?.Invoke();
+    }
+
+    public bool InputEnabled
+    {
+        get => _inputEnabled;
+        set { _inputEnabled = value; if (!value) Release(); Changed?.Invoke(); }
+    }
+
+    /// <summary>Swaps the pairing key and disconnects the phone that used the old one.</summary>
+    public void ResetPairing(byte[] key) { _pairingKey = key; _session?.Close(); }
+
+    public void Start()
+    {
+        _loops.Add(Task.Run(AcceptLoop));
+        _loops.Add(Task.Factory.StartNew(ReceiveUdp, TaskCreationOptions.LongRunning));
+        _loops.Add(Task.Run(TickLoop));
+        _loops.Add(Task.Run(StatusLoop));
+    }
+
+    // Connecting
+
+    /// <summary>Only the own network may even try: nothing from the internet, whatever the router forwards.</summary>
+    public static bool IsLocal(IPAddress a)
+    {
+        if (a.IsIPv4MappedToIPv6) a = a.MapToIPv4();
+        if (IPAddress.IsLoopback(a)) return true;
+        if (a.AddressFamily != AddressFamily.InterNetwork) return false;
+        var b = a.GetAddressBytes();
+        return b[0] == 10 || (b[0] == 172 && b[1] is >= 16 and < 32) || (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254)
+            || (b[0] == 100 && b[1] is >= 64 and < 128); // some phone hotspots
+    }
+
+    const int MostHandshakes = 12, MostPerDevice = 2; // so that one device cannot take every place
+    readonly ConcurrentDictionary<IPAddress, int> _busy = new();
+    int _handshakes;
+    readonly ConcurrentDictionary<IPAddress, (int Failures, long Until)> _strangers = new();
+
+    async Task AcceptLoop()
+    {
+        while (!_stop.IsCancellationRequested)
+        {
+            TcpClient client;
+            try { client = await _tcp.AcceptTcpClientAsync(_stop.Token); }
+            catch (OperationCanceledException) { return; }
+            catch (ObjectDisposedException) { return; }
+            catch (SocketException) { continue; }
+            var from = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
+            bool banned = from != null && _strangers.TryGetValue(from, out var s) && s.Failures >= 8 && Environment.TickCount64 < s.Until;
+            if (from is null || !IsLocal(from) || banned || Volatile.Read(ref _handshakes) >= MostHandshakes
+                || _busy.GetValueOrDefault(from) >= MostPerDevice) { client.Dispose(); continue; }
+            Interlocked.Increment(ref _handshakes);
+            _busy.AddOrUpdate(from, 1, (_, n) => n + 1);
+            _ = Task.Run(() => ServeAsync(client, from));
+        }
+    }
+
+    async Task ServeAsync(TcpClient client, IPAddress from)
+    {
+        using var _ = client;
+        client.NoDelay = true;
+        client.SendBufferSize = 64 * 1024;
+        SessionKeys? keys = null;
+        try { keys = await HandshakeAsync(client.GetStream()); }
+        catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException) { return; } // the Wi-Fi dropped; no reason to be suspicious
+        catch (Exception e) when (e is OperationCanceledException or CryptographicException) { }
+        finally
+        {
+            Interlocked.Decrement(ref _handshakes);
+            if (_busy.AddOrUpdate(from, 0, (_, n) => n - 1) <= 0) _busy.TryRemove(new(from, 0));
+        }
+        if (keys is null)
+        {
+            if (_strangers.Count > 1000) _strangers.Clear();
+            _strangers.AddOrUpdate(from, (1, Environment.TickCount64 + 60_000), (_, o) => (Environment.TickCount64 > o.Until ? 1 : o.Failures + 1, Environment.TickCount64 + 60_000));
+            return;
+        }
+        _strangers.TryRemove(from, out var _);
+        using var session = new Session(client, keys, (packet, to) => { try { _udp.SendTo(packet, to); } catch (Exception e) when (e is SocketException or ObjectDisposedException) { } });
+        try
+        {
+            var previous = Interlocked.Exchange(ref _session, session);
+            previous?.Close();
+            lock (_governor) { _governor.Reset(); Video.Mbps = _governor.Mbps; }
+            if (previous is null) StartVideo(); else Video.Refresh();
+            foreach (var clip in Clips.Waiting) session.Send(ServerMessage.Clip, News(clip));
+            if (Clips.Current is { } now) session.Send(ServerMessage.Clip, News(now));
+            Changed?.Invoke();
+            try { await await Task.WhenAny(session.WriteLoop(_stop.Token), ReadLoop(session)); }
+            finally
+            {
+                session.Close();
+                if (Interlocked.CompareExchange(ref _session, null, session) == session) { _phoneLeft = Environment.TickCount64; StopVideo(); Release(); }
+                Changed?.Invoke();
+            }
+        }
+        catch (Exception e) when (e is IOException or SocketException or OperationCanceledException or CryptographicException or ObjectDisposedException) { }
+    }
+
+    async Task<SessionKeys?> HandshakeAsync(NetworkStream s)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+        limit.CancelAfter(5000);
+        using var own = new Ephemeral();
+        var serverNonce = RandomNumberGenerator.GetBytes(SessionKeys.NonceSize);
+        var serverPublic = own.Public;
+        await s.WriteAsync((byte[])[.. Hello, .. serverNonce, .. serverPublic], limit.Token);
+        var answer = new byte[SessionKeys.NonceSize + SessionKeys.PublicKeySize + 32];
+        await s.ReadExactlyAsync(answer, limit.Token);
+        byte[] clientNonce = answer[..SessionKeys.NonceSize], clientPublic = answer[SessionKeys.NonceSize..^32];
+        var keys = new SessionKeys(_pairingKey, serverNonce, clientNonce, serverPublic, clientPublic, own.Agree(clientPublic));
+        if (!CryptographicOperations.FixedTimeEquals(keys.ClientProof, answer.AsSpan(^32)))
+        {
+            await s.WriteAsync(new byte[33], limit.Token); // 0 = refused
+            return null;
+        }
+        await s.WriteAsync((byte[])[1, .. keys.ServerProof], limit.Token);
+        return keys;
+    }
+
+    // Capture only runs while a phone is watching.
+    readonly object _videoGate = new();
+    CancellationTokenSource? _videoStop;
+    Task _videoTask = Task.CompletedTask;
+
+    void StartVideo()
+    {
+        lock (_videoGate)
+        {
+            var stop = _videoStop = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+            _videoTask = _videoTask.ContinueWith(_ => Task.WhenAll(Video.RunAsync(stop.Token), Meter.RunAsync(stop.Token))).Unwrap();
+        }
+    }
+
+    void StopVideo() { lock (_videoGate) _videoStop?.Cancel(); }
+
+    static byte[] News(Clip c) => JsonSerializer.SerializeToUtf8Bytes(new ClipNews(c.Id, c.Stage.ToString().ToLowerInvariant(), c.Photo, c.Size, Math.Round(c.Seconds, 1)), Json);
+
+    async Task ReadLoop(Session session)
+    {
+        while (true)
+        {
+            using var silence = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+            silence.CancelAfter(PhoneTimeout); // a phone says something every second; this one is gone
+            if (await session.ReadAsync(silence.Token) is not { } m) return;
+            var body = m.AsMemory(1);
+            switch ((ClientMessage)m[0])
+            {
+                case ClientMessage.Alive: break;
+                case ClientMessage.Settings:
+                    try
+                    {
+                        if (JsonSerializer.Deserialize<VideoSettings>(body.Span, Json) is { } v)
+                        {
+                            Video.Settings = v;
+                            lock (_governor) { _governor.SetLimit(Video.Settings.Mbps); Video.Mbps = _governor.Mbps; }
+                        }
+                    }
+                    catch (JsonException) { }
+                    break;
+                case ClientMessage.Calibrate:
+                    if (_calibration != "running") _ = CalibrateAsync();
+                    break;
+                case ClientMessage.Record when body.Length == 1:
+                    _ = body.Span[0] == 1 ? Clips.StartAsync() : Clips.StopAsync();
+                    break;
+                case ClientMessage.Photo: _ = Clips.PhotoAsync(_game); break;
+                case ClientMessage.Fetch when body.Length == 12:
+                    if (Clips.Find(BinaryPrimitives.ReadUInt32BigEndian(body.Span)) is { Stage: ClipStage.Ready } clip)
+                        await session.FetchAsync(clip, BinaryPrimitives.ReadInt64BigEndian(body.Span[4..]), _stop.Token);
+                    break;
+                case ClientMessage.Got when body.Length == 4:
+                    Clips.MarkDelivered(BinaryPrimitives.ReadUInt32BigEndian(body.Span), KeepCopies);
+                    Changed?.Invoke();
+                    break;
+                case ClientMessage.Freecam when body.Length == 1 && _inputEnabled && _calibration != "running":
+                    if (body.Span[0] == 1) _ = Freecam.EnterAsync(_stop.Token);
+                    else if (body.Span[0] == 2) Freecam.Trust();
+                    else _ = Freecam.LeaveAsync(_stop.Token);
+                    break;
+                case ClientMessage.UseTcp: session.OverTcp = true; Video.Refresh(); break;
+            }
+        }
+    }
+
+    /// <summary>Spins the game's camera for a few seconds to learn how it answers to the mouse.</summary>
+    public async Task<Tuning?> CalibrateAsync()
+    {
+        lock (_inputGate)
+        {
+            if (_calibration == "running") return null;
+            if (!_inputEnabled || !_game.Focused || Freecam.State != FreecamState.On || VideoPipeline.FindFfmpeg() is null) { _calibration = "failed"; return null; }
+            _calibration = "running"; // from here on the phone's own input is ignored
+            ReleaseLocked();
+        }
+        Tuning? found = null;
+        try
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+            limit.CancelAfter(20000);
+            found = await Task.Run(() => new Calibrator(_game, _sink, Meter).RunAsync(VideoPipeline.FindFfmpeg()!, new Tuning(), limit.Token));
+        }
+        catch (Exception e) when (e is OperationCanceledException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        if (found != null) { Tuning = found; Calibrated?.Invoke(found); }
+        _calibration = found != null ? "done" : "failed";
+        return found;
+    }
+
+    void ReceiveUdp()
+    {
+        var buffer = new byte[2048];
+        while (!_stop.IsCancellationRequested)
+        {
+            EndPoint from = new IPEndPoint(IPAddress.Any, 0);
+            int n;
+            try { n = _udp.ReceiveFrom(buffer, ref from); }
+            catch (ObjectDisposedException) { return; }
+            catch (SocketException) { if (_stop.IsCancellationRequested) return; continue; }
+
+            UdpKind kind; byte[] content;
+            var session = _session;
+            try { if (session is null || !session.TryOpen(buffer[..n], (IPEndPoint)from, out kind, out content)) continue; }
+            catch (ObjectDisposedException) { continue; } // the phone left while its last packets were in flight
+
+            if (kind == UdpKind.Report && LinkReport.TryRead(content, out var report))
+            {
+                LastReport = report;
+                try { session.OnReport(report); } catch (ObjectDisposedException) { continue; }
+                if (report.NeedKey) Video.Refresh();
+                int all = report.Received + report.Lost;
+                lock (_governor)
+                {
+                    _governor.Sample(Environment.TickCount64 / 1000.0, report.QueueMs, all == 0 ? 0 : (double)report.Lost / all, report.NeedKey);
+                    Video.Mbps = _governor.Mbps;
+                }
+            }
+            else if (kind == UdpKind.Control && ControlState.TryRead(content, out var state))
+            {
+                Clips.Hold(state.Pose);
+                lock (_inputGate)
+                {
+                    ControlPackets++;
+                    _lastControl = Environment.TickCount64;
+                    if (_calibration == "running") continue;
+                    if (!_inputEnabled || !_game.Focused || Freecam.State != FreecamState.On) { ReleaseLocked(); continue; }
+                    _driving = true;
+                    _mapper.Fps = Meter.Rate;
+                    _mapper.Apply(state);
+                }
+            }
+        }
+    }
+
+    async Task TickLoop()
+    {
+        Native.timeBeginPeriod(1); // Windows' usual 15 ms steps would make the movement stutter
+        using var timer = new PeriodicTimer(InputMapper.GlideInterval);
+        var clock = Stopwatch.StartNew();
+        double last = 0, keys = 0;
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_stop.Token))
+            {
+                Freecam.Watch(_stop.Token);
+                lock (_inputGate)
+                {
+                    double now = clock.Elapsed.TotalSeconds, dt = Math.Min(now - last, 0.1);
+                    last = now;
+                    if (_calibration != "running") Meter.Moving = _driving && _mapper.Moving;
+                    if (!_driving) continue;
+                    bool stale = Environment.TickCount64 - _lastControl > ControlTimeout.TotalMilliseconds;
+                    if (stale || !_game.Focused) ReleaseLocked();
+                    else
+                    {
+                        _mapper.Glide(dt);
+                        if (now - keys < InputMapper.TickInterval.TotalSeconds - 0.002) continue;
+                        keys = now;
+                        _mapper.Tick();
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+        finally { Native.timeEndPeriod(1); }
+    }
+
+    void Release() { lock (_inputGate) ReleaseLocked(); }
+    void ReleaseLocked() { _driving = false; _mapper.ReleaseAll(); }
+
+    async Task StatusLoop()
+    {
+        CamStatus? last = null;
+        bool fast = false;
+        Session? sentTo = null;
+        long sentAt = 0;
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(100));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_stop.Token))
+            {
+                if (fast != Meter.TooFast) { fast = Meter.TooFast; Changed?.Invoke(); }
+                if (!_game.Refresh() && Freecam.State != FreecamState.Off) Freecam.Lock(); // the next game starts without freecam
+                if (_session is null && Clips.Current != null && Environment.TickCount64 - _phoneLeft > RecordingGrace.TotalMilliseconds) _ = Clips.StopAsync();
+                var now = Status();
+                if (now != last) Changed?.Invoke();
+                if (_session is { } s && (now != last || s != sentTo || Environment.TickCount64 - sentAt > 2000)) // also the sign of life the phone waits for
+                {
+                    sentAt = Environment.TickCount64;
+                    s.Send(ServerMessage.Status, JsonSerializer.SerializeToUtf8Bytes(now, Json));
+                    sentTo = s;
+                }
+                last = now;
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    public CamStatus Status() => new(Video.State switch
+    {
+        VideoState.Live => "live",
+        VideoState.Starting => "starting",
+        VideoState.Failed => VideoPipeline.FindFfmpeg() is null ? "noffmpeg" : Video.Encoder is null ? "unsupported" : "failed",
+        _ => "waiting",
+    }, _game.Exists, _game.Focused, _inputEnabled, Video.Encoder, _calibration, _tuning != null,
+        Freecam.State.ToString().ToLowerInvariant(), Clips.Current?.Stage.ToString().ToLowerInvariant() ?? "off", ShiftNow(), Math.Round(Video.Shown, 4));
+
+    double ShiftNow() { lock (_inputGate) return Math.Round(_mapper.ZoomShift, 3); }
+
+    /// <summary>The wheel of the PC's own mouse was turned; 120 units are one notch.</summary>
+    public void WheelTurned(int units)
+    {
+        lock (_inputGate) if (Freecam.State == FreecamState.On && _game.Focused && _calibration != "running") _mapper.WheelTurned(units);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _stop.Cancel();
+        _session?.Close();
+        _tcp.Stop();
+        _udp.Dispose();
+        await Task.WhenAll(_loops);
+        await _videoTask;
+        await Clips.DisposeAsync();
+        Release();
+    }
+}

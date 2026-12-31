@@ -1,0 +1,131 @@
+package com.rznteam.slopcam
+
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.SurfaceTexture
+import android.net.Uri
+import android.os.Bundle
+import android.util.Size
+import android.view.KeyEvent
+import android.view.Surface
+import android.view.TextureView
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.IOException
+
+class MainActivity : ComponentActivity() {
+    private val vm: CamViewModel by viewModels()
+
+    override fun onCreate(saved: Bundle?) {
+        super.onCreate(saved)
+        enableEdgeToEdge()
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+        if (saved == null) open(intent)
+        setContent {
+            if (!vm.device.decoder) UnsupportedScreen()
+            else {
+                if (vm.pairing == null) PairingScreen(vm::pair) else Camera()
+                vm.offered?.let { p -> AskToPair(p, { vm.offered = null; vm.pair(p) }, { vm.offered = null }) }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); open(intent) }
+    override fun onStart() { super.onStart(); vm.connect() }
+    override fun onStop() { vm.disconnect(); super.onStop() }
+
+    /** The phone's own camera app can also read the code and open it here. */
+    private fun open(intent: Intent?) { intent?.dataString?.let(Pairing::parse)?.let(vm::offer) }
+
+    /** The volume keys work as a shutter, like on other cameras. */
+    override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
+        if (vm.pairing == null || (code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN)) return super.onKeyDown(code, event)
+        if (event.repeatCount == 0) vm.shutter()
+        return true
+    }
+
+    @Composable
+    private fun Camera() {
+        var settingsOpen by remember { mutableStateOf(false) }
+        val thumbnail by thumbnailOf(vm.lastSaved)
+        val ui = CamUi(vm.link, vm.pc, vm.pairing?.name ?: "PC", vm.shownFps, vm.ping, vm.aspect, vm.device, vm.gyroOn, vm.shake, vm.dolly,
+            vm.zoom, vm.photoMode, vm.recordingSince, thumbnail, vm.note, vm.calibrating, vm.transfer, vm.settings, vm.filmed, vm.slow)
+        val actions = remember {
+            object : CamActions {
+                override fun toggleGyro() = vm.toggleGyro()
+                override fun center() = vm.center()
+                override fun setShake(shake: Shake) = vm.chooseShake(shake)
+                override fun hit() = vm.hit()
+                override fun toggleDolly() = vm.toggleDolly()
+                override fun toggleFreecam() = vm.toggleFreecam()
+                override fun trustFreecam() = vm.trustFreecam()
+                override fun toggleTilt() = vm.toggleTilt()
+                override fun straighten() = vm.straighten()
+                override fun nextShape() = vm.change(vm.settings.copy(shape = Shape.entries[(vm.settings.shape.ordinal + 1) % Shape.entries.size]))
+                override fun toggleGrid() = vm.change(vm.settings.copy(grid = !vm.settings.grid))
+                override fun tilt(direction: Int) = vm.tilt(direction)
+                override fun toggleSlow() = vm.toggleSlow()
+                override fun move(x: Float, y: Float) = vm.move(x, y)
+                override fun lift(z: Float) = vm.lift(z)
+                override fun look(dx: Float, dy: Float, released: Boolean) = vm.look(dx, dy, released)
+                override fun zoomTo(factor: Float) = vm.zoomTo(factor)
+                override fun zoomBy(factor: Float) = vm.zoomBy(factor)
+                override fun setPhotoMode(photo: Boolean) { vm.photoMode = photo }
+                override fun shutter() = vm.shutter()
+                override fun openLastShot() { vm.lastSaved?.let(::view) }
+                override fun openSettings() { settingsOpen = true }
+                override fun scanAgain() = vm.forget()
+            }
+        }
+        CameraScreen(ui, actions) { modifier ->
+            AndroidView({ context ->
+                // Unlike a SurfaceView, this one can lean.
+                TextureView(context).also { v ->
+                    v.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        private var surface: Surface? = null
+                        override fun onSurfaceTextureAvailable(t: SurfaceTexture, w: Int, h: Int) { surface = Surface(t).also(vm.player::setSurface) }
+                        override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) = Unit
+                        override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean { vm.player.setSurface(null); surface?.release(); surface = null; return true }
+                        override fun onSurfaceTextureUpdated(t: SurfaceTexture) = vm.pose.applyTo(v, vm.aspect)
+                    }
+                }
+            }, modifier)
+        }
+        if (vm.intro) Intro { vm.intro = false }
+        if (settingsOpen) SettingsSheet(vm.settings, vm.device, vm.calibrated, vm::change, { settingsOpen = false; vm.calibrate() }, { vm.motion.turnBy(90.0) },
+            { settingsOpen = false; vm.forget() }, { settingsOpen = false })
+    }
+
+    private fun view(uri: Uri) {
+        try { startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+        catch (_: ActivityNotFoundException) { }
+    }
+}
+
+@Composable
+private fun thumbnailOf(uri: Uri?) = LocalContext.current.contentResolver.let { resolver ->
+    produceState<Bitmap?>(null, uri) {
+        if (uri != null) value = withContext(Dispatchers.IO) { try { resolver.loadThumbnail(uri, Size(200, 200), null) } catch (_: IOException) { null } }
+    }
+}

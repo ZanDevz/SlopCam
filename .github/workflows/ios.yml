@@ -1,0 +1,38 @@
+# Builds the iPhone app on GitHub's Macs, because Apple's tools only run there.
+# The result is unsigned: sign it with your own Apple ID, for example with Sideloadly or AltStore.
+name: iOS
+on:
+  push:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["ios/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen && xcodegen
+      - name: Test
+        run: |
+          phone=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone[^(]*\([0-9A-F-]{36}\)' | grep -oE '[0-9A-F-]{36}')
+          xcodebuild test -project SlopCam.xcodeproj -scheme SlopCam -destination "id=$phone" CODE_SIGNING_ALLOWED=NO
+      - name: Build
+        run: |
+          xcodebuild build -project SlopCam.xcodeproj -scheme SlopCam -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/SlopCam.app Payload/
+          zip -qry SlopCam-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SlopCam-iOS-unsigned
+          path: ios/SlopCam-unsigned.ipa
+          if-no-files-found: error

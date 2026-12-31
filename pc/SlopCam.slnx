@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="SlopCam.App/SlopCam.App.csproj" />
+  <Project Path="SlopCam.Core/SlopCam.Core.csproj" />
+  <Project Path="SlopCam.Tests/SlopCam.Tests.csproj" />
+  <Project Path="TestBench/TestBench.csproj" />
+</Solution>

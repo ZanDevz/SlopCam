@@ -1,0 +1,28 @@
+{
+  "files.exclude": {
+    "**/bin": true,
+    "**/obj": true,
+    "**/.gradle": true,
+    "**/.kotlin": true,
+    "android/build": true,
+    "android/app/build": true
+  },
+  "files.watcherExclude": {
+    "**/bin/**": true,
+    "**/obj/**": true,
+    "**/.gradle/**": true,
+    "**/.kotlin/**": true,
+    "android/build/**": true,
+    "android/app/build/**": true
+  },
+  "search.exclude": {
+    "release": true
+  },
+  "files.encoding": "utf8",
+  "files.trimTrailingWhitespace": true,
+  "files.insertFinalNewline": true,
+  "dotnet.defaultSolution": "pc/SlopCam.slnx",
+  "[markdown]": {
+    "files.trimTrailingWhitespace": false
+  }
+}

@@ -1,0 +1,167 @@
+namespace SlopCam.Core;
+
+public enum Key : ushort
+{
+    Shift = 0x2A, W = 0x11, A = 0x1E, S = 0x1F, D = 0x20, E = 0x12, Q = 0x10, P = 0x19,
+}
+
+public interface IInputSink
+{
+    void MoveMouse(int dx, int dy);
+    /// <summary>120 units are one notch. Roblox accepts less, which makes zooming smooth.</summary>
+    void Wheel(int units);
+    void RightButton(bool down);
+    void Key(Key key, bool down);
+}
+
+/// <summary>
+/// Turns phone state into the mouse and keyboard input Roblox's freecam understands.
+/// Not thread safe: the owner serialises <see cref="Apply"/>, <see cref="Glide"/>, <see cref="Tick"/> and <see cref="ReleaseAll"/>.
+/// </summary>
+public sealed class InputMapper(IInputSink sink)
+{
+    /// <summary>How often <see cref="Glide"/> should run.</summary>
+    public static readonly TimeSpan GlideInterval = TimeSpan.FromMilliseconds(8);
+    /// <summary>How often <see cref="Tick"/> must run. Longer than a 60 fps frame, so the game sees every key change.</summary>
+    public static readonly TimeSpan TickInterval = TimeSpan.FromMilliseconds(33);
+    /// <summary>A single packet never turns the camera further than this; anything bigger is a glitch.</summary>
+    const float MaxStepDegrees = 720;
+    const int MaxWheelPerPacket = 1200;
+
+    // Roblox's freecam pitches at 3/4 the rate it yaws, so pitch needs more counts for the same angle.
+    public const double PitchRatio = 4.0 / 3.0;
+    public Tuning Tuning { get; set; } = new();
+    /// <summary>How many pictures a second the game draws. The freecam turns and zooms less for the same input when there are more.</summary>
+    public double Fps { get; set; } = Tuning.UsualFps;
+
+    readonly HashSet<Key> _down = [];
+    readonly SigmaDelta _x = new(), _y = new(), _z = new();
+    ControlState _now;
+    bool _hasBaseline, _rightDown;
+    LeadFilter _turn = new(), _tilt = new();
+    double _turned, _pace; // degrees since the last Glide, and smoothed degrees per second
+    double _zoomShift; // doublings that somebody added with the PC's own mouse wheel
+    double _zoomed; // how far the wheel has taken the freecam, as Tuning.Effort
+
+    /// <summary>Whether the view moves fast enough for every picture of the game to look different.</summary>
+    public bool Moving => _hasBaseline && (_pace > 12 || Math.Abs(_now.MoveX) + Math.Abs(_now.MoveY) + Math.Abs(_now.MoveZ) > 0.5);
+
+    /// <summary>How much closer the camera is than the phone asked for, in doublings. The phone shows it.</summary>
+    public double ZoomShift => _zoomShift;
+    double Zoom(in ControlState s) => s.Zoom + _zoomShift;
+
+    /// <summary>Somebody turned the wheel of the PC's own mouse. The game zoomed by itself, so only take note of it.</summary>
+    public void WheelTurned(int units)
+    {
+        double perUnit = Tuning.FovPerNotch / 120 / Tuning.EffortAt(Fps), before = Tuning.ZoomOf(_zoomed);
+        _zoomed = Math.Clamp(_zoomed + units * perUnit, Tuning.Effort(120), Tuning.Effort(1));
+        _zoomShift += Tuning.ZoomOf(_zoomed) - before;
+    }
+
+    public void Apply(in ControlState next)
+    {
+        if (!_hasBaseline || next.Epoch != _now.Epoch)
+        {
+            _now = next;
+            _hasBaseline = true;
+            // The next packet scrolls to where the phone is, also when it zoomed while the connection was gone.
+            if (WantsRight(next)) SetRight(true);
+            return;
+        }
+
+        var last = _now;
+        _now = next;
+        if (WantsRight(next)) SetRight(true); // before the motion, or the game ignores it
+
+        float yaw = next.Yaw - last.Yaw, pitch = next.Pitch - last.Pitch;
+        if (Math.Abs(yaw) <= MaxStepDegrees && Math.Abs(pitch) <= MaxStepDegrees)
+        {
+            // Positive yaw looks right, positive pitch looks up; screen y grows downwards.
+            // The freecam turns less when zoomed in; the phone's angle stays the camera's angle.
+            double counts = Tuning.CountsPerDegree * Tuning.EffortAt(Fps) * Tuning.Slowdown(Tuning.FovAt(Zoom(next)));
+            _turned += Math.Abs(yaw) + Math.Abs(pitch);
+            _turn.Add(yaw * counts);
+            _tilt.Add(-pitch * counts * PitchRatio);
+        }
+
+        double perUnit = Tuning.FovPerNotch / 120 / Tuning.EffortAt(Fps);
+        int wheel = (int)Math.Clamp(Math.Round((Tuning.Effort(Tuning.FovAt(Zoom(next))) - _zoomed) / perUnit), -MaxWheelPerPacket, MaxWheelPerPacket);
+        if (wheel != 0) { sink.Wheel(wheel); _zoomed += wheel * perUnit; }
+    }
+
+    /// <summary>Moves the mouse towards where the phone points.</summary>
+    /// <param name="dt">Seconds since the last call.</param>
+    public void Glide(double dt)
+    {
+        if (!_hasBaseline || dt <= 0) return;
+        _pace += (_turned / dt - _pace) * (1 - Math.Exp(-dt / 0.04));
+        _turned = 0;
+        int dx = _turn.Step(dt, Tuning.LagSeconds), dy = _tilt.Step(dt, Tuning.LagSeconds);
+        if (dx != 0 || dy != 0) sink.MoveMouse(dx, dy);
+        // Letting go any earlier would cut off the last bit of the movement.
+        if (_rightDown && !WantsRight(_now) && _turn.Settled && _tilt.Settled) SetRight(false);
+    }
+
+    public void Tick()
+    {
+        if (!_hasBaseline) return;
+        Axis(_x.Step(_now.MoveX), Key.D, Key.A);
+        Axis(_y.Step(_now.MoveY), Key.W, Key.S);
+        Axis(_z.Step(_now.MoveZ), Key.E, Key.Q);
+    }
+
+    /// <summary>Lets go of everything and forgets the reference pose, so resuming never makes the camera jump.</summary>
+    public void ReleaseAll()
+    {
+        foreach (var k in _down.ToArray()) Set(k, false);
+        SetRight(false);
+        (_turn, _tilt) = (new(), new());
+        _hasBaseline = false;
+        _pace = _turned = 0;
+    }
+
+    /// <summary>The freecam was just switched on, at the normal field of view.</summary>
+    public void FreshFreecam() { ReleaseAll(); _zoomed = _zoomShift = 0; }
+
+    static bool WantsRight(in ControlState s) =>
+        s.Flags.HasFlag(ControlFlags.Aim) && s.Flags.HasFlag(ControlFlags.HoldRight);
+
+    void Axis(int dir, Key positive, Key negative)
+    {
+        Set(positive, dir > 0);
+        Set(negative, dir < 0);
+    }
+
+    void Set(Key key, bool down)
+    {
+        if (down ? _down.Add(key) : _down.Remove(key)) sink.Key(key, down);
+    }
+
+    void SetRight(bool down)
+    {
+        if (_rightDown == down) return;
+        _rightDown = down;
+        sink.RightButton(down);
+    }
+
+    /// <summary>
+    /// Makes an on/off key behave like an analog stick: half deflection holds the key half of the time.
+    /// The freecam smooths its velocity, which blends the pulses into one steady speed.
+    /// </summary>
+    sealed class SigmaDelta
+    {
+        double _error;
+
+        public int Step(float value)
+        {
+            double v = Math.Clamp(value, -1f, 1f);
+            if (Math.Abs(v) < 0.06) { _error = 0; return 0; }
+            if (Math.Abs(v) > 0.94) { _error = 0; return Math.Sign(v); }
+            _error += v;
+            if (Math.Abs(_error) < 0.5) return 0;
+            int dir = Math.Sign(_error);
+            _error -= dir;
+            return dir;
+        }
+    }
+}

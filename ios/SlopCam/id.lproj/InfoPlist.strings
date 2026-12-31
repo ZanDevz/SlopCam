@@ -1,0 +1,4 @@
+"NSCameraUsageDescription" = "Kamera hanya dipakai untuk membaca kode di layar PC.";
+"NSLocalNetworkUsageDescription" = "SlopCam berbicara dengan PC-mu lewat WiFi-mu sendiri.";
+"NSPhotoLibraryAddUsageDescription" = "Klip dan foto disimpan ke galerimu.";
+"NSMotionUsageDescription" = "Memutar HP memutar kamera di dalam game.";

@@ -1,0 +1,36 @@
+import UIKit
+
+/// How the picture sits in the camera right now: leaned over and shaken. Most games' freecam has no key for leaning, and all of
+/// them smooth a shake away, so both are done to the picture: here at once, and on the PC in recordings and photos.
+///
+/// The angle is how far the camera leans, clockwise, in degrees. x and y move the view right and down, in heights of the shown
+/// picture, by at most the room; the picture is enlarged by as much, so that no edge ever shows. The same as Tilt.kt on Android.
+struct Pose: Equatable {
+    var angle: Float = 0, x: Float = 0, y: Float = 0, room: Float = 0
+
+    /// How much a picture has to be enlarged to stay filled, given all that was filmed. The PC uses the same formula.
+    func enlarge(shown: CGSize, all: CGSize) -> CGFloat {
+        let a = CGFloat(angle) * .pi / 180, c = abs(cos(a)), s = abs(sin(a)), edge = 2 * CGFloat(min(max(room, 0), 0.2)) * shown.height
+        return max(1, (shown.width * c + shown.height * s) / (all.width - edge), (shown.height * c + shown.width * s) / (all.height - edge))
+    }
+
+    /// For a layer that shows everything that was filmed and turns about its middle.
+    func transform(shown: CGSize, all: CGSize) -> CGAffineTransform {
+        guard shown.width > 0, shown.height > 0, all.width > 0, all.height > 0 else { return .identity }
+        let s = enlarge(shown: shown, all: all), a = CGFloat(angle) * .pi / 180
+        let dx = CGFloat(x) * shown.height * s, dy = CGFloat(y) * shown.height * s
+        // A camera that leans clockwise sees the world lean the other way.
+        return CGAffineTransform(translationX: -(dx * cos(a) + dy * sin(a)), y: -(dy * cos(a) - dx * sin(a))).rotated(by: -a).scaledBy(x: s, y: s)
+    }
+}
+
+/// The newest pose, written by the network thread and read for every picture.
+final class PoseBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pose = Pose(), yaw: Float = 0, pitch: Float = 0
+    var now: Pose { lock.withLock { pose } }
+    /// Where the camera was when the phone last steered.
+    var last: (yaw: Float, pitch: Float) { lock.withLock { (yaw, pitch) } }
+    func set(_ o: MotionEngine.Output) { lock.withLock { pose = o.pose; yaw = o.yaw; pitch = o.pitch } }
+    func level() { lock.withLock { pose = Pose() } }
+}

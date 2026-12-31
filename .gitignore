@@ -1,0 +1,27 @@
+# Build output
+bin/
+obj/
+build/
+.gradle/
+.kotlin/
+release/
+
+# This computer only
+local.properties
+*.user
+.vs/
+.idea/
+*.iml
+
+# Signing keys must never be uploaded
+*.jks
+*.keystore
+
+# Generated for the iPhone app
+ios/*.xcodeproj/
+ios/SlopCam/Info.plist
+ios/Payload/
+*.ipa
+
+# Claude Code settings of this computer only
+.claude/settings.local.json

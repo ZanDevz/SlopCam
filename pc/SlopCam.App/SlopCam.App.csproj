@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>SlopCam</AssemblyName>
+    <Version>2.0.0</Version>
+    <Product>SlopCam</Product>
+    <AssemblyTitle>SlopCam</AssemblyTitle>
+    <Company>Rzn Team</Company>
+    <Authors>Rzn Team</Authors>
+    <Copyright>© 2026 Rzn Team, MIT licence</Copyright>
+    <Description>Your phone is the camera for the Roblox freecam</Description>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>icon.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SlopCam.Core\SlopCam.Core.csproj" />
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+  </ItemGroup>
+</Project>
