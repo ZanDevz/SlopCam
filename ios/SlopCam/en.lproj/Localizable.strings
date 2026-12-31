@@ -26,7 +26,14 @@
 "shake_car" = "Car";
 "hit" = "Impact";
 "dolly" = "Dolly zoom";
-"slow" = "Slow";
+"slow" = "Slow walk";
+"steer" = "Steer the camera left or right";
+"track" = "Follow an object";
+"track_stop" = "Stop following";
+"track_pick" = "Picture: tap an object to follow it";
+"msg_track_pick" = "Tap what the camera should follow, or draw a box around it";
+"msg_track_searching" = "Looking for it…";
+"note_track_lost" = "Lost sight of it. Pick it again when it is back in the picture.";
 "roll_left" = "Tilt left";
 "roll_right" = "Tilt right";
 "freecam" = "Freecam";

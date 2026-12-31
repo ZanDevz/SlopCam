@@ -28,6 +28,9 @@ public sealed class GameForm : Form
     public int WheelNotches => WheelUnits / 120;
     public bool RightHeld { get; private set; }
     public bool CountRealMouse;
+    /// <summary>How often the mouse was moved by a program, and by a hand.</summary>
+    public int MovedByProgram { get; private set; }
+    public int MovedByHand { get; private set; }
     /// <summary>Like Roblox: the pointer is part of the picture, and gone while the freecam is on.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool FreecamOn { get; set; }
@@ -35,6 +38,16 @@ public sealed class GameForm : Form
     public bool FreecamAllowed { get; set; } = true;
     /// <summary>A slow PC: this long between two pictures, and the pointer is one picture late, as in real games.</summary>
     public void DrawEvery(int ms) => Volatile.Write(ref _every, ms);
+    /// <summary>Turns through the same slow spring as the real freecam. Off, the view turns at once, which is easier to measure.</summary>
+    public bool Springy;
+    double _yawGoal, _pitchGoal = -8, _yawSpeed, _pitchSpeed;
+    /// <summary>A car that drives around between the blocks, for something to follow. Null: no car.</summary>
+    public Func<double, (double X, double Z)>? Drive;
+    (double X, double Z, double Heading)? _car;
+    /// <summary>Each picture: when, and how many degrees the car was to the right of and above the middle, and whether nothing stood in front.</summary>
+    public List<(double At, double Right, double Up, bool Clear)> CarSeen { get; } = [];
+    /// <summary>The middle of the car in the window, in points.</summary>
+    public PointF CarAt { get; private set; }
     Point _pointer;
     public double Roll { get; private set; }
     double _rollSpeed, _rollGoal, _lastRollPress = -1000;
@@ -59,7 +72,7 @@ public sealed class GameForm : Form
             for (double next = 0; ; next = Math.Max(next + Volatile.Read(ref _every), _clock.Elapsed.TotalMilliseconds - 5))
             {
                 while (next - _clock.Elapsed.TotalMilliseconds is var left and > 0) if (left > 2.5) Thread.Sleep(1); else Thread.SpinWait(100);
-                try { Invoke(() => { Step(); Refresh(); }); }
+                try { Invoke(() => { Step(_clock.Elapsed.TotalMilliseconds); Refresh(); }); }
                 catch (Exception e) when (e is ObjectDisposedException or InvalidOperationException) { return; } // closed
             }
         }) { IsBackground = true }.Start();
@@ -79,8 +92,10 @@ public sealed class GameForm : Form
             var raw = new RawMouse();
             int size = Marshal.SizeOf<RawMouse>();
             // Windows reports injected input without a device. Only that counts, so a person may use the PC meanwhile.
-            if (GetRawInputData(m.LParam, 0x10000003, ref raw, ref size, 24) > 0 && raw.Type == 0 && (raw.Device == 0 || CountRealMouse))
+            if (GetRawInputData(m.LParam, 0x10000003, ref raw, ref size, 24) > 0 && raw.Type == 0)
             {
+                if (raw.X != 0 || raw.Y != 0) { if (raw.Device == 0) MovedByProgram++; else MovedByHand++; }
+                if (raw.Device != 0 && !CountRealMouse) { base.WndProc(ref m); return; }
                 int buttons = (int)(raw.Buttons & 0xFFFF), data = (short)(raw.Buttons >> 16);
                 if ((buttons & 0x4) != 0) RightHeld = true;
                 if ((buttons & 0x8) != 0) RightHeld = false;
@@ -120,14 +135,44 @@ public sealed class GameForm : Form
     bool _rollIgnored;
     protected override bool ProcessDialogKey(Keys k) => false;
 
-    void Step()
+    /// <summary>The same game without a window, for checks that leave the mouse alone: moves on to this time, in milliseconds.</summary>
+    public void Advance(double now, int countsX, int countsY) { _turnX += countsX; _turnY += countsY; Step(now); }
+
+    /// <summary>Whether no block stands between the camera and the middle of the car.</summary>
+    public bool CarInSight()
     {
-        double now = _clock.Elapsed.TotalMilliseconds, dt = now - _last;
+        if (_car is not { } car) return false;
+        var random = new Random(7);
+        foreach (var b in Enumerable.Range(0, 70).Select(_ => (X: random.Next(-9, 10) * 6.0 + 3, Z: random.Next(-9, 10) * 6.0, H: random.Next(2, 14), Hue: random.Next(4))).ToArray())
+            for (double t = 0; t < 1; t += 0.01)
+                if (Math.Abs(_x + (car.X - _x) * t - b.X) < 1.6 && Math.Abs(_z + (car.Z - _z) * t - b.Z) < 1.6 && _y + (1.1 - _y) * t < b.H) return false;
+        return true;
+    }
+
+    void Step(double now)
+    {
+        double dt = now - _last;
         _last = now;
         _usualStep += (dt / 1000 - _usualStep) * 0.05;
         double share = dt * 60 / 1000 * Math.Sqrt(Math.Tan(_fov * Math.PI / 360) / Math.Tan(35 * Math.PI / 180));
-        _yaw += _turnX / 2.67 * share;
-        _pitch = Math.Clamp(_pitch - _turnY / 2.67 * 0.75 * share, -89, 89);
+        if (Springy)
+        {
+            _yawGoal += _turnX / 2.67 * share;
+            _pitchGoal = Math.Clamp(_pitchGoal - _turnY / 2.67 * 0.75 * share, -89, 89);
+            for (double left = dt / 1000; left > 0; left -= 0.002)
+            {
+                const double w = 2 * Math.PI;
+                double h = Math.Min(left, 0.002);
+                _yawSpeed += (w * w * (_yawGoal - _yaw) - 2 * w * _yawSpeed) * h; _yaw += _yawSpeed * h;
+                _pitchSpeed += (w * w * (_pitchGoal - _pitch) - 2 * w * _pitchSpeed) * h; _pitch += _pitchSpeed * h;
+            }
+        }
+        else
+        {
+            _yaw = _yawGoal = _yaw + _turnX / 2.67 * share;
+            _pitch = _pitchGoal = Math.Clamp(_pitch - _turnY / 2.67 * 0.75 * share, -89, 89);
+            _yawSpeed = _pitchSpeed = 0;
+        }
         _fov = Math.Clamp(_fov - _wheel * 2.5 * share, 1, 120);
         _turnX = _turnY = _wheel = 0;
         foreach (var k in Down) HeldMs[k] = HeldMs.GetValueOrDefault(k) + dt;
@@ -146,12 +191,23 @@ public sealed class GameForm : Form
         _vz += ((Math.Cos(r) * f - Math.Sin(r) * s) * speed - _vz) * blend;
         _vy += (Dir(Keys.E, Keys.Q) * speed - _vy) * blend;
         _x += _vx * dt / 1000; _y = Math.Max(0.5, _y + _vy * dt / 1000); _z += _vz * dt / 1000;
+        if (Drive is { } drive)
+        {
+            var (cx, cz) = drive(now / 1000); var (nx, nz) = drive(now / 1000 + 0.05);
+            _car = (cx, cz, Math.Atan2(nx - cx, nz - cz));
+            double dx = cx - _x, dz = cz - _z, far = Math.Sqrt(dx * dx + dz * dz);
+            CarSeen.Add((now, Math.IEEERemainder(Math.Atan2(dx, dz) * 180 / Math.PI - _yaw, 360), Math.Atan2(1.1 - _y, far) * 180 / Math.PI - _pitch, CarInSight()));
+        }
+        else _car = null;
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = e.Graphics;
-        int w = ClientSize.Width, h = ClientSize.Height;
+        Draw(e.Graphics, ClientSize.Width, ClientSize.Height);
+    }
+
+    public void Draw(Graphics g, int w, int h)
+    {
         if (w == 0 || h == 0) return;
         if (Flash)
         {
@@ -171,7 +227,7 @@ public sealed class GameForm : Form
             g.FillRectangle(sky, 0, horizon - 899, w, 899);
         using (var ground = new SolidBrush(Color.FromArgb(52, 56, 66))) g.FillRectangle(ground, 0, horizon, w, Math.Max(0, h - horizon + 5000));
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.TranslateTransform(w / 2f, h / 2f); g.RotateTransform(-(float)Roll); g.TranslateTransform(-w / 2f, -h / 2f);
+        if (Roll != 0) { g.TranslateTransform(w / 2f, h / 2f); g.RotateTransform(-(float)Roll); g.TranslateTransform(-w / 2f, -h / 2f); }
 
         (double X, double Y, double Z) View(double px, double py, double pz)
         {
@@ -189,12 +245,38 @@ public sealed class GameForm : Form
                     if (a.Z > 0.5 && b.Z > 0.5) g.DrawLine(line, Screen(a), Screen(b));
                 }
 
+        void Car()
+        {
+            if (_car is not { } car) return;
+            CarAt = Screen(View(car.X, 1.1, car.Z));
+            void Box(double from, double to, double half, double low, double high, Color c)
+            {
+                (double X, double Z) At(double along, double side) => (car.X + Math.Sin(car.Heading) * along + Math.Cos(car.Heading) * side, car.Z + Math.Cos(car.Heading) * along - Math.Sin(car.Heading) * side);
+                var corners = new[] { At(from, -half), At(to, -half), At(to, half), At(from, half) };
+                var sides = Enumerable.Range(0, 4).Select(i => (A: corners[i], B: corners[(i + 1) % 4], Shade: i % 2 == 0 ? 0.75 : 1.0)).OrderByDescending(s => Math.Pow((s.A.X + s.B.X) / 2 - _x, 2) + Math.Pow((s.A.Z + s.B.Z) / 2 - _z, 2));
+                foreach (var (a, b, shade) in sides)
+                {
+                    var v = new[] { View(a.X, low, a.Z), View(b.X, low, b.Z), View(b.X, high, b.Z), View(a.X, high, a.Z) };
+                    if (v.Any(p => p.Z < 0.5)) return;
+                    using var fill = new SolidBrush(Color.FromArgb((int)(c.R * shade), (int)(c.G * shade), (int)(c.B * shade)));
+                    g.FillPolygon(fill, v.Select(Screen).ToArray());
+                }
+                var roof = corners.Select(k => View(k.X, high, k.Z)).ToArray();
+                if (_y > high && roof.All(p => p.Z > 0.5)) using (var fill = new SolidBrush(c)) g.FillPolygon(fill, roof.Select(Screen).ToArray());
+            }
+            Box(-2.1, 2.1, 0.95, 0, 0.35, Color.FromArgb(24, 24, 26));
+            Box(-2.2, 2.2, 0.95, 0.35, 1.0, Color.FromArgb(40, 150, 96));
+            Box(-1.3, 0.9, 0.8, 1.0, 1.6, Color.FromArgb(70, 88, 104));
+        }
+
+        bool drawn = false;
         var random = new Random(7);
         var blocks = Enumerable.Range(0, 70).Select(_ => (X: random.Next(-9, 10) * 6.0 + 3, Z: random.Next(-9, 10) * 6.0, H: random.Next(2, 14), Hue: random.Next(4)))
             .OrderByDescending(b => Math.Pow(b.X - _x, 2) + Math.Pow(b.Z - _z, 2));
         Color[] palette = [Color.FromArgb(214, 72, 58), Color.FromArgb(48, 104, 190), Color.FromArgb(232, 132, 44), Color.FromArgb(226, 226, 230)];
         foreach (var b in blocks)
         {
+            if (!drawn && _car is { } k && Math.Pow(b.X - _x, 2) + Math.Pow(b.Z - _z, 2) < Math.Pow(k.X - _x, 2) + Math.Pow(k.Z - _z, 2)) { Car(); drawn = true; } // far things first
             var c = palette[b.Hue];
             void Face(double x0, double z0, double x1, double z1, double shade)
             {
@@ -209,6 +291,7 @@ public sealed class GameForm : Form
             if (_x < b.X - s) Face(b.X - s, b.Z - s, b.X - s, b.Z + s, 0.75);
             if (_x > b.X + s) Face(b.X + s, b.Z - s, b.X + s, b.Z + s, 0.85);
         }
+        if (!drawn) Car();
         if (FreecamOn) return;
         g.ResetTransform();
         var at = PointToClient(_pointer);

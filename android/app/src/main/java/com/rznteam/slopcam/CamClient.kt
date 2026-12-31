@@ -29,6 +29,8 @@ class CamClient(
         fun onVideoFrame(frame: VideoFrame)
         fun onStatus(json: String)
         fun onPing(millis: Int)
+        /** Where the thing is that the PC keeps in the middle, many times a second. */
+        fun onTrack(box: Box) = Unit
         fun onClip(json: String) = Unit
         fun onChunk(id: Long, offset: Long, data: ByteBuffer) = Unit
     }
@@ -58,6 +60,10 @@ class CamClient(
     fun record(on: Boolean) = later(MSG_RECORD, byteArrayOf(if (on) 1 else 0))
     fun photo() = later(MSG_PHOTO)
     fun freecam(how: Int) = later(MSG_FREECAM, byteArrayOf(how.toByte()))
+    /** Makes the PC look at the game's picture, so that it can start at once when something is picked. */
+    fun trackReady() = later(MSG_TRACK, byteArrayOf(1))
+    fun track(box: Box) = later(MSG_TRACK, byteArrayOf(2) + box.bytes())
+    fun trackStop() = later(MSG_TRACK, byteArrayOf(0))
     fun fetch(id: Long, have: Long) = later(MSG_FETCH, ByteBuffer.allocate(12).putInt(id.toInt()).putLong(have).array())
     fun got(id: Long) = later(MSG_GOT, ByteBuffer.allocate(4).putInt(id.toInt()).array())
     fun needKey() { receiver?.requestKey() }
@@ -155,6 +161,7 @@ class CamClient(
             packet.length = 2048
             try { udp.receive(packet) } catch (_: IOException) { if (udp.isClosed) return else continue }
             val m = cipher.open(packet.data, packet.length) ?: continue
+            if (m.kind == UdpCipher.TRACK) Box.parse(m.content)?.let(listener::onTrack)
             video.onPacket(m.kind, m.seq, m.content, System.nanoTime() / 1e6)
         }
     }
@@ -193,7 +200,7 @@ class CamClient(
     }
 
     companion object {
-        private val HELLO = "SLOP".toByteArray() + 2
+        private val HELLO = "SLOP".toByteArray() + 3
         const val FREECAM_LEAVE = 0
         const val FREECAM_ENTER = 1
         const val FREECAM_TRUST = 2
@@ -206,6 +213,7 @@ class CamClient(
         private const val MSG_GOT = 7
         private const val MSG_FREECAM = 8
         private const val MSG_USE_TCP = 9
+        private const val MSG_TRACK = 10
         private const val CONTROL_PERIOD_NS = 1_000_000_000L / 120
     }
 }

@@ -61,6 +61,11 @@ class ScreensTest {
         override fun nextShape() { calls += "shape" }
         override fun tilt(direction: Int) { calls += "tilt $direction" }
         override fun toggleSlow() { calls += "slow" }
+        val turns = mutableListOf<Float>()
+        val picks = mutableListOf<List<Float>>()
+        override fun steer(x: Float) { turns += x }
+        override fun toggleTracking() { calls += "track" }
+        override fun pick(x: Float, y: Float, w: Float, h: Float) { picks += listOf(x, y, w, h) }
         override fun move(x: Float, y: Float) { moves += x to y }
         override fun lift(z: Float) { calls += "lift $z" }
         override fun look(dx: Float, dy: Float, released: Boolean) { looks += Triple(dx, dy, released) }
@@ -178,6 +183,27 @@ class ScreensTest {
             up(0); up(1)
         }
         assertTrue("spreading two fingers zooms in", act.pinches.isNotEmpty() && act.pinches.all { it > 1f })
+    }
+
+    @Test fun tracking() = shoot("tracking") { CameraScreen(ui.copy(tracking = Tracking.FOLLOWING), act, mark = { Mark(0.02f, 0.05f, 0.2f, 0.14f) }) { Picture(it) } }
+    @Test fun trackingPick() = shoot("tracking_pick") { CameraScreen(ui.copy(tracking = Tracking.PICKING), act) { Picture(it) } }
+
+    @Test fun steeringAndPicking() {
+        var ui by androidx.compose.runtime.mutableStateOf(ui)
+        compose.setContent { CameraScreen(ui, act) { Box(it) } }
+        compose.onNodeWithContentDescription("Belokkan kamera ke kiri atau kanan").performTouchInput { down(center); moveBy(Offset(400f, 0f)); up() }
+        assertEquals("right is positive", 1f, act.turns.max(), 0.001f); assertEquals("letting go goes straight on", 0f, act.turns.last(), 0f)
+        assertTrue("the picture stays", act.looks.isEmpty())
+        compose.onNodeWithContentDescription("Lacak benda").performClick()
+        assertEquals(listOf("track"), act.calls)
+        ui = ui.copy(tracking = Tracking.PICKING); compose.waitForIdle()
+        val field = compose.onNodeWithContentDescription("Gambar: ketuk benda untuk dilacak")
+        field.performTouchInput { down(Offset(centerX, centerY - height / 4f)); up() }
+        field.performTouchInput { down(Offset(centerX, centerY)); repeat(10) { moveBy(Offset(10f, 20f)) }; up() }
+        val (tap, box) = act.picks
+        assertEquals(listOf(0f, -0.25f, 0f, 0f), tap.map { Math.round(it * 100) / 100f })
+        assertTrue("$box", box[2] > 0.03f && box[3] > box[2] * 1.9f && box[1] > 0.03f)
+        assertTrue(act.looks.isEmpty())
     }
 
     @Test fun slidingOverTheLensesTurnsTheZoomWheel() {

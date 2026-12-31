@@ -15,6 +15,7 @@ import javax.crypto.KeyAgreement
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import kotlin.math.abs
 
 /**
  * Key schedule and mutual proof for a session. See docs/PROTOCOL.md. The secret from the QR code proves who is talking;
@@ -144,6 +145,7 @@ class UdpCipher(key: ByteArray, private val session: Int) {
         const val REPORT = 2
         const val VIDEO = 3
         const val ECHO = 4
+        const val TRACK = 5
     }
 }
 
@@ -166,6 +168,21 @@ data class ControlState(
         const val SIZE = 43
         const val AIM = 1
         const val HOLD_RIGHT = 16
+    }
+}
+
+/** Something in the filmed picture: its middle and size, from 0 to 1. A size of 0 lets the PC find out how large it is. */
+data class Box(val x: Float, val y: Float, val w: Float = 0f, val h: Float = 0f, val searching: Boolean = false) {
+    fun bytes(): ByteArray = ByteBuffer.allocate(16).putFloat(x).putFloat(y).putFloat(w).putFloat(h).array()
+
+    companion object {
+        /** From a packet of the PC. Null for nonsense. */
+        fun parse(c: ByteArray): Box? {
+            if (c.size != 17) return null
+            val b = ByteBuffer.wrap(c); val state = b.get().toInt()
+            val v = FloatArray(4) { b.getFloat() }
+            return if (state !in 1..2 || v.any { !it.isFinite() || abs(it) > 4 }) null else Box(v[0], v[1], v[2], v[3], state == 2)
+        }
     }
 }
 

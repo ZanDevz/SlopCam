@@ -27,6 +27,10 @@ public class ProtocolTests
         Assert.True(LinkReport.TryRead(content, out var r));
         Assert.Equal((12345678u, (ushort)200, (ushort)5, (ushort)17, true), (r.Clock, r.Received, r.Lost, r.QueueMs, r.NeedKey));
         Assert.Equal([7u, 9u], r.Missing);
+        using var down = new UdpCipher(keys.UdpDown, keys.SessionId);
+        Assert.True(down.TryOpen(Convert.FromHexString("534305068c54120000000981951aeea3b88c9f52604815891de86485a2cc04ed7b053f5a96ea0a49176c1bf1"), out kind, out seq, out content));
+        Assert.Equal((UdpKind.Track, 9u), (kind, seq));
+        Assert.Equal(content, ObjectFollower.Mark(false, new Spot(25, 125, 10, 40), 100, 200));
         using var records = new RecordCipher(keys.ClientToServer);
         records.Seal(2);
         Assert.Equal("00000013d410a01e9a740de1fe9c848720934845b66c73", Convert.ToHexStringLower(records.Seal(2, new byte[] { 0xAA, 0xBB })));

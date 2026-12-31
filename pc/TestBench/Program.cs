@@ -9,6 +9,7 @@ static class Program
     /// <summary>
     /// No arguments: just the fake game, to try a real phone against (SlopCam finds it as a game window).
     /// --check report.txt [video.h264]: runs the whole chain with a fake phone and writes a report.
+    /// --track report.txt: follows a driving car in the fake game. Also moves the mouse.
     /// --serve port key seconds report.txt: hosts a server for the Android live test.
     /// </summary>
     [System.Runtime.InteropServices.DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
@@ -19,16 +20,22 @@ static class Program
         ApplicationConfiguration.Initialize();
         var form = new GameForm { CountRealMouse = args.Length == 0 };
         int failures = 0;
-        if (args is ["--check", var report, ..])
+        if (args is ["--check" or "--track", var report, ..])
             form.Shown += async (_, _) =>
             {
                 var check = new Check(form);
-                try { await check.RunAsync(args.ElementAtOrDefault(2)); }
+                try { await (args[0] == "--track" ? check.TrackAsync() : check.RunAsync(args.ElementAtOrDefault(2))); }
                 catch (Exception e) { check.Expect(false, "crashed: " + e); }
                 failures = check.Failures;
                 File.WriteAllLines(report, check.Log);
                 form.Close();
             };
+        // --track-dry REPORT [FOLDER]: the same without window, mouse and film, many times over; to try changes to the tracker.
+        if (args is ["--track-dry", var dry, ..])
+        {
+            File.WriteAllLines(dry, DryTrack.Run(args.ElementAtOrDefault(2)));
+            return 0;
+        }
         // Hosts the server for the Android project's live test, then reports what the "game" received.
         if (args is ["--serve", var port, var key, var seconds, var result])
             form.Shown += async (_, _) =>
@@ -256,6 +263,98 @@ sealed class Check(GameForm form)
         if (!ok) Failures++;
     }
 
+    /// <summary>Follows a car with everything as it is with Roblox: a slow freecam, late pictures, other things in the way.</summary>
+    public async Task TrackAsync()
+    {
+        var key = RandomNumberGenerator.GetBytes(16);
+        var game = new GameWindow([Process.GetCurrentProcess().ProcessName]);
+        await using var server = new CamServer(key, game, 0, Path.Combine(Path.GetTempPath(), "slopcam-test")) { KeepCopies = false };
+        server.Start();
+        form.Springy = true;
+        form.Drive = t => (13 * Math.Sin(t * 0.55), -8 + 7 * Math.Cos(t * 0.55));
+        using var phone = new FakePhone();
+        if (!await phone.ConnectAsync(server.Port, key)) { Expect(false, "phone connects"); return; }
+        var reading = phone.ReadLoop();
+        await phone.SendAsync(ClientMessage.Settings, "{\"shape\":\"vertical\",\"short\":404,\"fps\":60,\"mbps\":12}"u8.ToArray());
+        await WaitFor(() => phone.Frames.Count > 0, 12000);
+        form.TopMost = true;
+        TakeFocus(form.Handle);
+        await Task.Delay(300);
+        await phone.SendAsync(ClientMessage.Freecam, 1);
+        await WaitFor(() => server.Freecam.State == FreecamState.On, 5000);
+        Expect(server.Freecam.State == FreecamState.On, $"freecam is on ({server.Freecam.State}, really {form.FreecamOn}, pressed {form.FreecamToggles} times, in front {game.Focused}, instead {FrontWindow()})");
+        if (server.Freecam.State != FreecamState.On) return;
+        var s = new ControlState { Epoch = 1, Flags = ControlFlags.Aim | ControlFlags.HoldRight };
+        async Task Hold(double seconds) { for (var t = Stopwatch.StartNew(); t.Elapsed.TotalSeconds < seconds;) { phone.Control(s); await Precise(8.3); } }
+        for (int i = 1; i <= 150; i++) { phone.Control(s with { Yaw = 20 * (float)Math.Sin(i * 2 * Math.PI / 150) }); await Precise(8.3); }
+        await Hold(1);
+
+        async Task Pick()
+        {
+            var p = server.Video.Small(256, 60)!.Value;
+            float x = (form.CarAt.X - p.Picture.CropX) / (p.Window.W - 2 * p.Picture.CropX), y = (form.CarAt.Y - p.Picture.CropY) / (p.Window.H - 2 * p.Picture.CropY);
+            await Hold(0.12); // a finger sees a picture that is a moment old
+            var b = new byte[17];
+            b[0] = 2;
+            System.Buffers.Binary.BinaryPrimitives.WriteSingleBigEndian(b.AsSpan(1), x); System.Buffers.Binary.BinaryPrimitives.WriteSingleBigEndian(b.AsSpan(5), y);
+            await phone.SendAsync(ClientMessage.Track, b);
+        }
+        double Far((double At, double Right, double Up, bool Clear) c) => Math.Sqrt(c.Right * c.Right + c.Up * c.Up);
+        // Waits until the car is in sight, as somebody would before tapping on it.
+        async Task InSight() { for (int i = 0; i < 120 && !form.CarSeen.TakeLast(40).All(c => c.Clear && Math.Abs(c.Right) < 12 && Math.Abs(c.Up) < 25); i++) await Hold(0.1); }
+
+        await phone.SendAsync(ClientMessage.Track, 1);
+        await Hold(1);
+        await InSight();
+        await Pick();
+        await Hold(1.6);
+        Expect(phone.Status.Contains("\"track\":\"following\""), $"it follows the car after a tap ({phone.Status[phone.Status.IndexOf("\"track\"")..]}) {server.Follower.Error}");
+        int from = form.CarSeen.Count, marks = phone.Marks.Count;
+        await Hold(12);
+        // Behind something nobody can see it, and coming out it needs a moment.
+        List<double> Offs(int first) => [.. form.CarSeen.Skip(first).Where((_, i) => form.CarSeen.Skip(first + i - 40).Take(41).All(c => c.Clear)).Select(Far).Order()];
+        var far = Offs(from);
+        var steps = form.CarSeen.Skip(from).ToList();
+        Expect(far[far.Count / 2] < 2.5 && far[far.Count * 95 / 100] < 6, $"the car stays in the middle whenever it can be seen ({far.Count / 60.0:0.0} of 12 s): off by {far[far.Count / 2]:0.0} degrees usually, {far[far.Count * 95 / 100]:0.0} at the 95th percentile, {far[^1]:0.0} at most");
+        Log.Add("info  off to the right, each half second: " + string.Join(' ', steps.Where((_, i) => i % 30 == 0).Select(c => $"{c.Right:0.0}{(c.Clear ? "" : "h")}")));
+        lock (phone.Marks) Expect(phone.Marks.Count - marks > 500, $"the phone hears where it is ({(phone.Marks.Count - marks) / 12.0:0} times a second, {phone.Marks.Skip(marks).Count(m => m[0] == 2)} times out of sight)");
+        Log.Add($"info  {server.Follower.Effort:0.0} ms of work for each picture");
+
+        s = s with { MoveX = 0.6f };
+        from = form.CarSeen.Count;
+        await Hold(4);
+        s = s with { MoveX = 0 };
+        far = Offs(from + 60);
+        Expect(far[far.Count * 9 / 10] < 8, $"also while walking sideways: off by {far[far.Count / 2]:0.0} usually, {far[far.Count * 9 / 10]:0.0} at the 90th percentile");
+
+        // Letting go: the phone takes over exactly where the camera is.
+        await phone.SendAsync(ClientMessage.Track, 0);
+        await WaitFor(() => phone.Status.Contains("\"track\":\"off\""), 1000);
+        var status = System.Text.Json.JsonDocument.Parse(phone.Status).RootElement;
+        s = s with { Epoch = 2, Yaw = (float)status.GetProperty("trackYaw").GetDouble(), Pitch = (float)status.GetProperty("trackPitch").GetDouble() };
+        await Hold(1.2);
+        double yaw = form.Yaw, pitch = form.Pitch;
+        await Hold(1);
+        Expect(status.GetProperty("track").GetString() == "off" && Math.Abs(form.Yaw - yaw) < 0.7 && Math.Abs(form.Pitch - pitch) < 0.7, $"after letting go the camera rests (moved {form.Yaw - yaw:0.00}, {form.Pitch - pitch:0.00})");
+        Expect(Math.Abs(s.Pitch - (form.Pitch - -8)) < 3, $"and the phone knows how far up it looks ({s.Pitch:0.0}, really {form.Pitch + 8:0.0})");
+
+        // The car drives away for good.
+        await phone.SendAsync(ClientMessage.Track, 1);
+        for (int i = 0; i < 40; i++) { s = s with { Yaw = s.Yaw + 0.12f * (float)form.CarSeen[^1].Right }; await Hold(0.1); } // look for it by hand
+        for (int i = 0; i < 80 && !form.CarSeen.TakeLast(30).All(c => c.Clear && Math.Abs(c.Right) < 14); i++) { s = s with { Yaw = s.Yaw + 0.12f * (float)form.CarSeen[^1].Right }; await Hold(0.1); }
+        await Pick();
+        await Hold(2);
+        Expect(phone.Status.Contains("\"track\":\"following\""), $"it can be followed again ({phone.Status[phone.Status.IndexOf("\"track\"")..]}, off by {form.CarSeen[^1].Right:0.0}) {server.Follower.Error}");
+        form.Drive = null;
+        yaw = form.Yaw;
+        await Hold(1.5);
+        Expect(phone.Status.Contains("\"track\":\"searching\""), "when it is gone it looks for it");
+        await Hold(5.5);
+        Expect(phone.Status.Contains("\"track\":\"lost\"") && Math.Abs(form.Yaw - yaw) < 25, $"and then gives up, without running off (turned {form.Yaw - yaw:0.0})");
+        phone.Dispose();
+        await reading;
+    }
+
     public async Task RunAsync(string? saveTo)
     {
         var key = RandomNumberGenerator.GetBytes(16);
@@ -281,10 +380,13 @@ sealed class Check(GameForm form)
         Expect(game.Focused, "the test window has focus (keep hands off the mouse during the check)");
 
         // Nothing may move before the freecam is on.
-        long x0 = form.CountsX, y0 = form.CountsY;
+        int program = form.MovedByProgram, hand = form.MovedByHand;
         var early = Cursor.Position;
         for (int i = 0; i < 30; i++) { phone.Control(new ControlState { Epoch = 9, Flags = ControlFlags.Aim | ControlFlags.HoldRight, Yaw = i * 3, MoveY = 1 }); await Precise(8); }
-        Expect(form.CountsX == x0 && form.Down.Count == 0 && !form.RightHeld && Cursor.Position == early, "before the freecam is on, the phone moves neither pointer nor player");
+        await Task.Delay(50);
+        program = form.MovedByProgram - program; hand = form.MovedByHand - hand;
+        Expect(program == 0 && form.Down.Count == 0 && !form.RightHeld && (Cursor.Position == early || hand > 0),
+            $"before the freecam is on, the phone moves neither pointer nor player (moved {program} times by a program, {hand} by a hand; keys [{string.Join(",", form.Down)}], right {form.RightHeld}, pointer {early} to {Cursor.Position})");
 
         form.FreecamAllowed = false;
         await phone.SendAsync(ClientMessage.Freecam, 1);
@@ -470,6 +572,14 @@ sealed class Check(GameForm form)
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ShowWindow(nint h, int how);
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetForegroundWindow(nint h);
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, nint extra);
+
+    static string FrontWindow()
+    {
+        GetWindowThreadProcessId(GetForegroundWindow(), out uint id);
+        try { return Process.GetProcessById((int)id).ProcessName; } catch (ArgumentException) { return "?"; }
+    }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern nint GetForegroundWindow();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint h, out uint id);
 
     static async Task WaitFor(Func<bool> done, int ms)
     {

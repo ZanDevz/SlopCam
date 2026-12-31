@@ -70,7 +70,7 @@ class MainActivity : ComponentActivity() {
         var settingsOpen by remember { mutableStateOf(false) }
         val thumbnail by thumbnailOf(vm.lastSaved)
         val ui = CamUi(vm.link, vm.pc, vm.pairing?.name ?: "PC", vm.shownFps, vm.ping, vm.aspect, vm.device, vm.gyroOn, vm.shake, vm.dolly,
-            vm.zoom, vm.photoMode, vm.recordingSince, thumbnail, vm.note, vm.calibrating, vm.transfer, vm.settings, vm.filmed, vm.slow)
+            vm.zoom, vm.photoMode, vm.recordingSince, thumbnail, vm.note, vm.calibrating, vm.transfer, vm.settings, vm.filmed, vm.slow, vm.tracking)
         val actions = remember {
             object : CamActions {
                 override fun toggleGyro() = vm.toggleGyro()
@@ -86,6 +86,9 @@ class MainActivity : ComponentActivity() {
                 override fun toggleGrid() = vm.change(vm.settings.copy(grid = !vm.settings.grid))
                 override fun tilt(direction: Int) = vm.tilt(direction)
                 override fun toggleSlow() = vm.toggleSlow()
+                override fun steer(x: Float) = vm.steer(x)
+                override fun toggleTracking() = vm.toggleTracking()
+                override fun pick(x: Float, y: Float, w: Float, h: Float) = vm.pick(x, y, w, h)
                 override fun move(x: Float, y: Float) = vm.move(x, y)
                 override fun lift(z: Float) = vm.lift(z)
                 override fun look(dx: Float, dy: Float, released: Boolean) = vm.look(dx, dy, released)
@@ -98,7 +101,7 @@ class MainActivity : ComponentActivity() {
                 override fun scanAgain() = vm.forget()
             }
         }
-        CameraScreen(ui, actions) { modifier ->
+        CameraScreen(ui, actions, mark = { vm.mark }) { modifier ->
             AndroidView({ context ->
                 // Unlike a SurfaceView, this one can lean.
                 TextureView(context).also { v ->

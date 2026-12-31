@@ -48,7 +48,11 @@ data class Settings(
 )
 
 enum class PcState { WAITING_FOR_GAME, STARTING, FAILED, NO_FFMPEG, PC_UNSUPPORTED, NOT_FOCUSED, INPUT_OFF, FREECAM_OFF, FREECAM_CHECKING, FREECAM_MISSING, READY }
-enum class Note { SAVED, SAVE_FAILED, RECORD_FAILED, NO_GYRO, NO_TILT, FREECAM_FIRST, HELD_ODDLY, CALIBRATED, CALIBRATION_FAILED }
+enum class Note { SAVED, SAVE_FAILED, RECORD_FAILED, NO_GYRO, NO_TILT, FREECAM_FIRST, HELD_ODDLY, CALIBRATED, CALIBRATION_FAILED, TRACK_LOST }
+/** Keeping something in the middle of the picture. PICKING waits for the finger, FOUND for the PC. */
+enum class Tracking { OFF, PICKING, FOUND, FOLLOWING, SEARCHING }
+/** Where something is on the screen: middle and size, counted from the middle of the picture in heights of it. */
+data class Mark(val x: Float, val y: Float, val w: Float, val h: Float, val searching: Boolean = false)
 
 class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener {
     private val prefs = app.getSharedPreferences("slopcam", Context.MODE_PRIVATE)
@@ -79,6 +83,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
     var aspect by mutableStateOf(9f / 16f); private set
     var filmed by mutableStateOf(9f / 16f); private set
     var slow by mutableStateOf(false); private set
+    var tracking by mutableStateOf(Tracking.OFF); private set
+    /** What the camera follows, or null. Changes with every picture, so read it where it is drawn. */
+    var mark by mutableStateOf<Mark?>(null); private set
     /** How the camera is held right now; read for every picture. */
     @Volatile var pose = Pose(); private set
     var settings by mutableStateOf(load()); private set
@@ -106,6 +113,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
     @Volatile private var holdRight = true
     @Volatile private var armed = false // the freecam is on, so the phone may steer
     private var newLink = false
+    private var pickedAt = 0L
     private var oddTold = false
     private var freshFreecam = true // it was off, so it starts anew
     @Volatile private var yawThen = 0f // where the camera was when the phone last steered
@@ -158,7 +166,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
         client = null
         recordingSince = 0 // the PC keeps recording for a while, in case the user comes right back
         armed = false
-        motion.rollHeld = 0; moveX = 0f; moveY = 0f; moveZ = 0f
+        motion.rollHeld = 0; motion.steer = 0f; moveX = 0f; moveY = 0f; moveZ = 0f
+        tracking = Tracking.OFF; mark = null
         wifiLocks.forEach { it.release() }
         listenToSensors(false)
     }
@@ -173,15 +182,15 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
     }
 
     private fun control(dt: Double): ControlState {
-        val o = motion.step(dt.coerceAtMost(0.1), moveY, moveX)
-        if (Trace.on) Trace.motion(o.yaw, o.pitch, o.pose.angle, spin[0], spin[1], spin[2], up[0], up[1], up[2], if (armed) 1f else 0f, if (o.aiming) 1f else 0f, o.zoom, settings.stabilizer, settings.gyro, o.pose.x * 100, o.pose.y * 100, o.pose.room * 100, shake.ordinal.toFloat(), if (slow) 1f else 0f, if (settings.followRoll) 1f else 0f)
+        val pace = if (slow) SLOW_WALK else 1f
+        val o = motion.step(dt.coerceAtMost(0.1), moveY * pace, moveX * pace)
+        if (Trace.on) Trace.motion(o.yaw, o.pitch, o.pose.angle, spin[0], spin[1], spin[2], up[0], up[1], up[2], if (armed) 1f else 0f, if (o.aiming) 1f else 0f, o.zoom, settings.stabilizer, settings.gyro, o.pose.x * 100, o.pose.y * 100, o.pose.room * 100, shake.ordinal.toFloat(), if (slow) 1f else 0f, if (settings.followRoll) 1f else 0f, motion.steer, if (motion.isFollowing) 1f else 0f)
         if (!armed) { pose = Pose(); return ControlState(epoch) }
         pose = o.pose; yawThen = o.yaw; pitchThen = o.pitch
         var flags = 0
         if (o.aiming) flags = flags or ControlState.AIM
         if (holdRight) flags = flags or ControlState.HOLD_RIGHT
-        val pace = if (slow) 0.35f else 1f
-        return ControlState(epoch, flags, o.yaw, o.pitch, moveX * pace, moveY * pace, moveZ * pace, o.zoom, o.pose)
+        return ControlState(epoch + o.landings, flags, o.yaw, o.pitch, moveX * pace, moveY * pace, moveZ * pace, o.zoom, o.pose)
     }
 
     override fun onLink(link: Link) {
@@ -195,7 +204,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
     override fun onVideoFrame(frame: VideoFrame) {
         player.play(frame)
         val shape = frame.width.toFloat() / frame.height
-        if (abs(shape - lastShape) > 0.01f) { lastShape = shape; main.post { filmed = shape } }
+        if (abs(shape - lastShape) > 0.01f) { lastShape = shape; motion.filmed = shape; main.post { filmed = shape } }
     }
     private var lastShape = 0f
     override fun onPing(millis: Int) { main.post { ping = millis } }
@@ -210,6 +219,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
                 "failed" -> { recordingSince = 0; show(Note.RECORD_FAILED, 5000) }
             }
         }
+    }
+    override fun onTrack(box: Box) {
+        val p = pose; val (x, y) = p.onScreen(box.x, box.y, aspect, filmed); val (allW, allH) = Pose.all(aspect, filmed)
+        val m = Mark(x, y, box.w * allW.toFloat(), box.h * allH.toFloat(), box.searching)
+        main.post { if (tracking >= Tracking.FOUND) mark = m }
     }
     override fun onChunk(id: Long, offset: Long, data: ByteBuffer) = clips.chunk(id, offset, data)
     override fun onStatus(json: String) {
@@ -233,15 +247,27 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
             if (newLink) { newLink = false; if (s.optString("recording") == "off") recordingSince = 0 }
             val on = state == PcState.READY
             if (s.optString("freecam") != "on") freshFreecam = true
+            val track = s.optString("track")
+            val follows = track == "following" || track == "searching"
+            if (follows) motion.follow()
+            else if (motion.isFollowing) {
+                yawThen = s.optDouble("trackYaw", 0.0).toFloat(); pitchThen = s.optDouble("trackPitch", 0.0).toFloat()
+                motion.land(yawThen, pitchThen)
+                if (track == "lost") show(Note.TRACK_LOST, 4000)
+                tracking = Tracking.OFF
+            } else if (tracking == Tracking.FOUND && SystemClock.elapsedRealtime() - pickedAt > 2500) { tracking = Tracking.OFF; show(Note.TRACK_LOST, 4000) } // the PC could not
+            if (follows) tracking = if (track == "searching") Tracking.SEARCHING else Tracking.FOLLOWING
+            if (!on && !follows) tracking = Tracking.OFF
+            if (tracking < Tracking.FOUND) mark = null
             if (on && !armed) {
                 if (freshFreecam) { motion.reset(); oddTold = false } else motion.resume(yawThen, pitchThen)
                 freshFreecam = false
                 epoch++
             }
-            s.optDouble("shown", 0.0).toFloat().let { if (it in 0.2f..5f && abs(it - aspect) > 0.002f) aspect = it }
+            s.optDouble("shown", 0.0).toFloat().let { if (it in 0.2f..5f && abs(it - aspect) > 0.002f) { aspect = it; motion.shown = it } }
             motion.zoomedOnPc(s.optDouble("zoomShift", 0.0))
             armed = on
-            if (!on) { motion.rollHeld = 0; moveX = 0f; moveY = 0f; moveZ = 0f }
+            if (!on) { motion.rollHeld = 0; motion.steer = 0f; moveX = 0f; moveY = 0f; moveZ = 0f }
             calibrated = s.optBoolean("calibrated")
             val running = s.optString("calibration") == "running"
             if (calibrating && !running) show(if (s.optString("calibration") == "done") Note.CALIBRATED else Note.CALIBRATION_FAILED, 4000)
@@ -275,7 +301,25 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
     fun calibrate() { client?.calibrate() }
     /** A tilt button: 1 clockwise, -1 the other way, 0 let go. */
     fun tilt(direction: Int) { motion.rollHeld = if (direction == 0 || blocked()) 0 else direction }
-    fun toggleSlow() { slow = !slow; motion.slow = slow }
+    /** Walks slowly, for calm shots. Turning is as quick as ever. */
+    fun toggleSlow() { slow = !slow }
+    /** The steering control, from -1 (left) to 1 (right). */
+    fun steer(x: Float) { motion.steer = if (x == 0f || blocked()) 0f else x }
+
+    fun toggleTracking() {
+        if (tracking != Tracking.OFF) { client?.trackStop(); if (tracking < Tracking.FOLLOWING) tracking = Tracking.OFF; return } // the PC says when it has let go
+        if (blocked()) return
+        tracking = Tracking.PICKING
+        client?.trackReady()
+    }
+
+    /** The finger tapped something, or drew a box around it. Counted like [Mark]. */
+    fun pick(x: Float, y: Float, w: Float, h: Float) {
+        if (tracking != Tracking.PICKING || blocked()) return
+        val (fx, fy) = pose.inPicture(x, y, aspect, filmed); val (allW, allH) = Pose.all(aspect, filmed)
+        tracking = Tracking.FOUND; pickedAt = SystemClock.elapsedRealtime()
+        client?.track(Box(fx, fy, w / allW.toFloat(), h / allH.toFloat()))
+    }
 
     /** Finger movement in fractions of the picture's height, or its speed per second once [released]. */
     fun look(dx: Float, dy: Float, released: Boolean) {
@@ -368,6 +412,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
         listOfNotNull(sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE), gravity)
             .forEach { sensors.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_FASTEST, handler) }
     }
+
+    private companion object { const val SLOW_WALK = 0.35f }
 
     override fun onCleared() {
         disconnect()

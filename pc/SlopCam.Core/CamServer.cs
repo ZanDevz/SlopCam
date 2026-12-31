@@ -10,11 +10,12 @@ using System.Text.Json.Serialization;
 namespace SlopCam.Core;
 
 public enum ServerMessage : byte { VideoFrame = 1, Status = 2, Clip = 4, Chunk = 5 }
-public enum ClientMessage : byte { Settings = 1, Alive = 2, Calibrate = 3, Record = 4, Photo = 5, Fetch = 6, Got = 7, Freecam = 8, UseTcp = 9 }
+public enum ClientMessage : byte { Settings = 1, Alive = 2, Calibrate = 3, Record = 4, Photo = 5, Fetch = 6, Got = 7, Freecam = 8, UseTcp = 9, Track = 10 }
 
 /// <summary>What the phone needs to tell its user. Field names are part of the protocol.</summary>
 public record CamStatus(string Video, bool GameFound, bool Focused, bool InputEnabled, string? Encoder,
-    string Calibration, bool Calibrated, string Freecam, string Recording, double ZoomShift, double Shown);
+    string Calibration, bool Calibrated, string Freecam, string Recording, double ZoomShift, double Shown,
+    string Track, double TrackYaw, double TrackPitch);
 
 /// <summary>A recording or photo, as the phone hears about it.</summary>
 public record ClipNews(uint Id, string Stage, bool Photo, long Size, double Seconds);
@@ -23,7 +24,7 @@ public record ClipNews(uint Id, string Stage, bool Photo, long Size, double Seco
 public sealed class CamServer : IAsyncDisposable
 {
     public const int DefaultPort = 47800;
-    public const byte Version = 2;
+    public const byte Version = 3;
     static readonly byte[] Hello = [.. "SLOP"u8, Version];
     static readonly TimeSpan ControlTimeout = TimeSpan.FromMilliseconds(300), PhoneTimeout = TimeSpan.FromSeconds(8);
     /// <summary>A recording outlives a lost connection by this much, so that a hiccup does not end it.</summary>
@@ -61,6 +62,7 @@ public sealed class CamServer : IAsyncDisposable
     public ClipStudio Clips { get; }
     public FreecamGate Freecam { get; }
     public FrameMeter Meter { get; }
+    public ObjectFollower Follower { get; }
     /// <summary>Whether recordings stay on the PC once the phone has them.</summary>
     public bool KeepCopies { get; set; } = true;
     public int Port { get; }
@@ -89,12 +91,30 @@ public sealed class CamServer : IAsyncDisposable
         Freecam = new FreecamGate(game, _sink);
         Freecam.Changed += () =>
         {
+            if (Freecam.State != FreecamState.On) Follower?.Stop();
             lock (_inputGate) { if (Freecam.State == FreecamState.On) _mapper.FreshFreecam(); else ReleaseLocked(); }
             Changed?.Invoke();
         };
         Video = new VideoPipeline(game);
         Clips = new ClipStudio(Video, clipFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "SlopCam"));
         Clips.Changed += c => { _session?.Send(ServerMessage.Clip, News(c)); Changed?.Invoke(); };
+        Follower = new ObjectFollower(Video)
+        {
+            Begin = () => { lock (_inputGate) return Free && _mapper.Follow(); },
+            See = (x, y, age) =>
+            {
+                lock (_inputGate)
+                {
+                    if (!_mapper.Following) return false;
+                    double tan = Math.Tan(_mapper.Fov * Math.PI / 360);
+                    _mapper.Seen(x * tan, y * tan, age);
+                    return true;
+                }
+            },
+            Goes = () => { lock (_inputGate) return _mapper.Following; },
+            End = () => { lock (_inputGate) _mapper.Unfollow(); },
+            Tell = mark => { try { _session?.Tell(mark); } catch (ObjectDisposedException) { } },
+        };
         Video.Started += (w, h) => { _size = (w, h); _session?.NewStream(); };
         Video.Frame += f =>
         {
@@ -109,6 +129,9 @@ public sealed class CamServer : IAsyncDisposable
         };
         Video.StateChanged += () => Changed?.Invoke();
     }
+
+    /// <summary>Whether the phone may steer at the moment.</summary>
+    bool Free => _inputEnabled && _game.Focused && Freecam.State == FreecamState.On && _calibration != "running";
 
     public bool InputEnabled
     {
@@ -199,7 +222,7 @@ public sealed class CamServer : IAsyncDisposable
             finally
             {
                 session.Close();
-                if (Interlocked.CompareExchange(ref _session, null, session) == session) { _phoneLeft = Environment.TickCount64; StopVideo(); Release(); }
+                if (Interlocked.CompareExchange(ref _session, null, session) == session) { _phoneLeft = Environment.TickCount64; StopVideo(); Follower.Stop(); Release(); }
                 Changed?.Invoke();
             }
         }
@@ -287,6 +310,14 @@ public sealed class CamServer : IAsyncDisposable
                     else if (body.Span[0] == 2) Freecam.Trust();
                     else _ = Freecam.LeaveAsync(_stop.Token);
                     break;
+                case ClientMessage.Track when body.Length == 1:
+                    if (body.Span[0] == 1 && Free) Follower.Prepare(); else Follower.Stop();
+                    break;
+                case ClientMessage.Track when body.Length == 17 && body.Span[0] == 2 && Free:
+                    var box = new float[4];
+                    for (int i = 0; i < 4; i++) box[i] = BinaryPrimitives.ReadSingleBigEndian(body.Span[(1 + 4 * i)..]);
+                    if (box.All(b => b is >= 0 and <= 1)) Follower.Pick(box[0], box[1], box[2], box[3]); // also refuses what is no number
+                    break;
                 case ClientMessage.UseTcp: session.OverTcp = true; Video.Refresh(); break;
             }
         }
@@ -299,6 +330,7 @@ public sealed class CamServer : IAsyncDisposable
         {
             if (_calibration == "running") return null;
             if (!_inputEnabled || !_game.Focused || Freecam.State != FreecamState.On || VideoPipeline.FindFfmpeg() is null) { _calibration = "failed"; return null; }
+            Follower.Stop();
             _calibration = "running"; // from here on the phone's own input is ignored
             ReleaseLocked();
         }
@@ -431,7 +463,11 @@ public sealed class CamServer : IAsyncDisposable
         VideoState.Failed => VideoPipeline.FindFfmpeg() is null ? "noffmpeg" : Video.Encoder is null ? "unsupported" : "failed",
         _ => "waiting",
     }, _game.Exists, _game.Focused, _inputEnabled, Video.Encoder, _calibration, _tuning != null,
-        Freecam.State.ToString().ToLowerInvariant(), Clips.Current?.Stage.ToString().ToLowerInvariant() ?? "off", ShiftNow(), Math.Round(Video.Shown, 4));
+        Freecam.State.ToString().ToLowerInvariant(), Clips.Current?.Stage.ToString().ToLowerInvariant() ?? "off", ShiftNow(), Math.Round(Video.Shown, 4),
+        Follower.State.ToString().ToLowerInvariant(), LooksNow().Yaw, LooksNow().Pitch);
+
+    /// <summary>Where the camera was left when it stopped following something, for the phone to go on from.</summary>
+    (double Yaw, double Pitch) LooksNow() { lock (_inputGate) return (Math.Round(_mapper.Looks.Yaw, 2), Math.Round(_mapper.Looks.Pitch, 2)); }
 
     double ShiftNow() { lock (_inputGate) return Math.Round(_mapper.ZoomShift, 3); }
 
@@ -449,6 +485,7 @@ public sealed class CamServer : IAsyncDisposable
         _udp.Dispose();
         await Task.WhenAll(_loops);
         await _videoTask;
+        await Follower.DisposeAsync();
         await Clips.DisposeAsync();
         Release();
     }

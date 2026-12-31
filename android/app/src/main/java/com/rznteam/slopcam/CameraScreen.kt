@@ -73,7 +73,7 @@ data class CamUi(
     val device: Device, val gyroOn: Boolean, val shake: Shake, val dolly: Boolean, val zoom: Float,
     val photoMode: Boolean, val recordingSince: Long, val thumbnail: Bitmap?, val note: Note?, val calibrating: Boolean, val transfer: Float?, val settings: Settings,
     /** Width by height of all that was filmed; [aspect] is the part in the middle that shows. */
-    val filmed: Float = aspect, val slow: Boolean = false,
+    val filmed: Float = aspect, val slow: Boolean = false, val tracking: Tracking = Tracking.OFF,
 )
 
 /** Everything it can do. */
@@ -91,6 +91,9 @@ interface CamActions {
     fun toggleGrid()
     fun tilt(direction: Int)
     fun toggleSlow()
+    fun steer(x: Float)
+    fun toggleTracking()
+    fun pick(x: Float, y: Float, w: Float, h: Float)
     fun move(x: Float, y: Float)
     fun lift(z: Float)
     fun look(dx: Float, dy: Float, released: Boolean)
@@ -108,7 +111,7 @@ private val ControlsHeight = 230.dp
 
 /** Always upright, like filming for a phone screen: the picture on top, the controls under the thumb. */
 @Composable
-fun CameraScreen(ui: CamUi, act: CamActions, trayOpen: Boolean = false, wheelOpen: Boolean = false, video: @Composable (Modifier) -> Unit) {
+fun CameraScreen(ui: CamUi, act: CamActions, trayOpen: Boolean = false, wheelOpen: Boolean = false, mark: () -> Mark? = { null }, video: @Composable (Modifier) -> Unit) {
     val ready = ui.link == Link.CONNECTED && ui.pc != PcState.WAITING_FOR_GAME // otherwise there is nothing to fly through yet
     val armed = ui.pc == PcState.READY && ui.link == Link.CONNECTED // locked until the freecam is on
     val dim by animateFloatAsState(if (armed) 1f else 0.4f, label = "locked")
@@ -121,7 +124,8 @@ fun CameraScreen(ui: CamUi, act: CamActions, trayOpen: Boolean = false, wheelOpe
         // A wide or square picture floats in the middle of the free space.
         val spare = maxHeight - inset - TopBar - ControlsHeight - height
         val top = if (spare > 0.dp) inset + TopBar + spare / 2 else minOf(maxHeight - height, inset + TopBar).coerceAtLeast(0.dp)
-        Box(Modifier.fillMaxSize().lookAndPinch(act::look, act::zoomBy)) {
+        val picking = ui.tracking == Tracking.PICKING
+        Box(Modifier.fillMaxSize().then(if (picking) Modifier else Modifier.lookAndPinch(act::look, act::zoomBy))) {
             Box(Modifier.padding(top = top).fillMaxWidth().height(height), contentAlignment = Alignment.Center) {
                 val picture = Modifier.requiredSize(height * ui.aspect, height)
                 // More is filmed than shown, so that the corners stay filled when the picture leans.
@@ -129,6 +133,7 @@ fun CameraScreen(ui: CamUi, act: CamActions, trayOpen: Boolean = false, wheelOpe
                     video(if (ui.filmed > ui.aspect) Modifier.requiredSize(height * ui.filmed, height) else Modifier.requiredSize(height * ui.aspect, height * ui.aspect / ui.filmed))
                 }
                 if (ui.settings.grid) Grid(picture)
+                if (picking) Picker(stringResource(R.string.track_pick), picture, act::pick) else if (ui.tracking != Tracking.OFF) TrackMark(picture, mark)
             }
         }
         Box(Modifier.safeTop().height(TopBar).fillMaxWidth().padding(horizontal = 12.dp)) {
@@ -139,8 +144,15 @@ fun CameraScreen(ui: CamUi, act: CamActions, trayOpen: Boolean = false, wheelOpe
         Message(ui, act)
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
             if (ready) {
-                AnimatedVisibility(!tray, Modifier.align(Alignment.End), enter = fadeIn(), exit = fadeOut()) {
-                    Lift(stringResource(R.string.rise), stringResource(R.string.sink), Modifier.alpha(dim).padding(end = 12.dp, bottom = 10.dp), act::lift)
+                AnimatedVisibility(!tray, enter = fadeIn(), exit = fadeOut()) {
+                    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp), Arrangement.SpaceBetween, Alignment.Bottom) {
+                        val free = ui.tracking < Tracking.FOLLOWING // otherwise the PC steers
+                        Steer(stringResource(R.string.steer), Modifier.alpha(if (free) dim else 0.4f), onSteer = act::steer)
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            RoundButton(R.drawable.ic_track, stringResource(if (ui.tracking == Tracking.OFF) R.string.track else R.string.track_stop), Modifier.alpha(dim), ui.tracking != Tracking.OFF, act::toggleTracking)
+                            Lift(stringResource(R.string.rise), stringResource(R.string.sink), Modifier.alpha(dim), act::lift)
+                        }
+                    }
                 }
                 AnimatedVisibility(tray, enter = fadeIn(spring(1f, 700f)) + slideInVertically(spring(1f, 500f)) { it / 4 },
                     exit = fadeOut(spring(1f, 900f)) + slideOutVertically(spring(1f, 700f)) { it / 4 }) { Tray(ui, act) }
@@ -243,6 +255,8 @@ private fun BoxScope.Message(ui: CamUi, act: CamActions) {
         ui.pc == PcState.FREECAM_CHECKING -> R.string.msg_freecam_checking
         ui.pc == PcState.FREECAM_MISSING -> R.string.msg_freecam_missing
         ui.pc == PcState.FREECAM_OFF -> R.string.msg_freecam_off
+        ui.tracking == Tracking.PICKING -> R.string.msg_track_pick
+        ui.tracking == Tracking.SEARCHING -> R.string.msg_track_searching
         else -> null
     }
     val note = when (ui.note) {
@@ -255,6 +269,7 @@ private fun BoxScope.Message(ui: CamUi, act: CamActions) {
         Note.FREECAM_FIRST -> R.string.note_freecam_first
         Note.CALIBRATED -> R.string.note_calibrated
         Note.CALIBRATION_FAILED -> R.string.note_calibration_failed
+        Note.TRACK_LOST -> R.string.note_track_lost
         null -> null
     }
     // "Turn the freecam on first" already stands there, together with the button that does it.

@@ -1,0 +1,559 @@
+namespace SlopCam.Core;
+
+/// <summary>A small picture of the game: 4 bytes for each point, blue first.</summary>
+public readonly record struct Shot(byte[] Pixels, int Width, int Height);
+
+/// <summary>Something in a picture: its middle and size, in points.</summary>
+public readonly record struct Spot(double X, double Y, double W, double H);
+
+/// <summary>
+/// Finds the same thing again in one picture after the other. It learns a filter that answers with a sharp peak where the
+/// thing is and with nothing around it, and keeps learning while the thing turns and the light changes. The filter is
+/// solved for with Fourier transforms, which takes a few milliseconds for each picture. Beside that it remembers the colours
+/// of the thing and of what is around it: they stay when it turns, and tell when something else is in front. Pure sums: no game, no files.
+/// </summary>
+public sealed class ObjectTracker
+{
+    const int N = Fourier.N, Cells = N * N, Kinds = 5;
+    const double Around = 2.6;       // how much of the surroundings to look at, in sizes of the thing
+    const double Learn = 0.022, LearnLong = 0.003; // share of each new picture; the second filter remembers for longer
+    const double Sure = 8.5, Unsure = 5.5;         // how far the peak stands out, in standard deviations of the rest
+    const double ScaleStep = 1.035;
+
+    static readonly float[] Window = MakeWindow();
+    static readonly (float[] Re, float[] Im) Goal = MakeGoal();
+
+    readonly float[][] _re = Planes(), _im = Planes(), _filterRe = Planes(), _filterIm = Planes(), _longRe = Planes(), _longIm = Planes();
+    readonly float[] _energy = new float[Cells], _longEnergy = new float[Cells], _sumRe = new float[Cells], _sumIm = new float[Cells];
+    readonly double[] _rgb = new double[Cells * 3], _light = new double[Cells];
+    readonly Colours _colours = new();
+    readonly double[] _alike = new double[(N + 1) * (N + 1)];
+    double _speedX, _speedY, _wide, _high; // the last two: how large it is when all of it can be seen
+    int _grow = 1, _turn;
+    Spot? _maybe, _likely;
+    int _likelyFor, _hiddenFor, _since = 60; // the last one: pictures since it was found again
+
+    public Spot Spot { get; private set; }
+    /// <summary>Whether the thing is in sight. While it is not, every call of <see cref="Next"/> looks somewhere else for it.</summary>
+    public bool Seen { get; private set; } = true;
+    /// <summary>How clearly it was found; about 10 and more is certain.</summary>
+    public double Clearness { get; private set; }
+
+    /// <param name="what">What to follow. With a size of 0 its edge is looked for around that point.</param>
+    public ObjectTracker(Shot shot, Spot what)
+    {
+        if (what.W <= 0 || what.H <= 0) what = Outline(shot, what.X, what.Y);
+        Spot = Sane(shot, what);
+        (_wide, _high) = (Spot.W, Spot.H);
+        Read(shot, Spot);
+        for (int i = 0; i < 3; i++) _colours.Learn(_rgb, 1);
+        Teach(_filterRe, _filterIm, _energy, 1);
+        Teach(_longRe, _longIm, _longEnergy, 1);
+    }
+
+    /// <summary>Looks for the thing in the next picture.</summary>
+    public bool Next(Shot shot)
+    {
+        if (!Seen) return Search(shot);
+        var at = Spot with { X = Spot.X + _speedX, Y = Spot.Y + _speedY };
+        Read(shot, at);
+        var here = Answer(at, _filterRe, _filterIm, _energy);
+        var old = Answer(at, _longRe, _longIm, _longEnergy);
+        Clearness = here.Clear;
+        // Something in front takes the colours away before the outlines are gone.
+        bool covered = _colours.Tell && here.Colour < _colours.Usual * 0.35;
+        if (here.Clear < Unsure || old.Height < 0.1 && !_colours.Tell || covered)
+        {
+            Seen = false; _turn = _likelyFor = _hiddenFor = 0; _maybe = _likely = null; _speedX = _speedY = 0;
+            return false;
+        }
+        var found = at with { X = here.X, Y = here.Y };
+
+        // Is it larger or smaller now? One of the two is tried with each picture; the one that fits better stays.
+        double by = _grow > 0 ? ScaleStep : 1 / ScaleStep;
+        var other = Sane(shot, found with { W = found.W * by, H = found.H * by });
+        Read(shot, other);
+        double changed = Answer(other, _filterRe, _filterIm, _energy).Fit;
+        Read(shot, found);
+        var now = Answer(found, _filterRe, _filterIm, _energy);
+        bool resized = changed > now.Fit * 1.005;
+        if (resized) found = other; else _grow = -_grow;
+
+        const double k = 0.35;
+        _speedX += (found.X - Spot.X - _speedX) * k; _speedY += (found.Y - Spot.Y - _speedY) * k;
+        // Now and then the colours have a say in where its middle is and how large it is. Found again behind a corner, only a
+        // part of it was seen, and the outlines alone would keep to that part.
+        _since++;
+        bool settled = _since > 60;
+        if (_colours.Usual > 0.4 && _since % (settled ? 6 : 2) == 0 && _colours.Whole(shot, found) is { } whole)
+        {
+            double pull = settled ? 0.2 : 0.35;
+            whole = whole with { W = Math.Min(whole.W, _wide * 1.8), H = Math.Min(whole.H, _high * 1.8) };
+            found = new(found.X + (whole.X - found.X) * pull, found.Y + (whole.Y - found.Y) * pull, found.W + (whole.W - found.W) * pull * 0.6, found.H + (whole.H - found.H) * pull * 0.6);
+            resized = true;
+        }
+        Spot = Sane(shot, found);
+        if (settled) { _wide += (Spot.W - _wide) * 0.02; _high += (Spot.H - _high) * 0.02; }
+        if (Clearness > Sure && (!_colours.Tell || now.Colour > _colours.Usual * 0.7))
+        {
+            if (resized) Read(shot, Spot);
+            if (settled && now.Colour > _colours.Usual * 0.85) _colours.Learn(_rgb, 0.005);
+            Teach(_filterRe, _filterIm, _energy, Learn);
+            Teach(_longRe, _longIm, _longEnergy, LearnLong);
+        }
+        return true;
+    }
+
+    bool Search(Shot shot)
+    {
+        _hiddenFor++;
+        var was = Spot with { W = _wide, H = _high }; // the last that was seen of it was perhaps only its tail
+        // By its colours, anywhere it can have got to by now. It must be there several times, and move like a thing.
+        if (_colours.Tell && _colours.Find(shot, was, (1.5 + _hiddenFor * 0.05) * Math.Max(was.W, was.H)) is { } likely)
+        {
+            bool same = _likely is { } l && Math.Abs(l.X - likely.X) < likely.W * 0.5 && Math.Abs(l.Y - likely.Y) < likely.H * 0.5;
+            _likelyFor = same ? _likelyFor + 1 : 0;
+            _likely = likely;
+            if (_likelyFor >= 5)
+            {
+                // It may show another side by now, so its looks are learned anew.
+                Spot = Sane(shot, likely);
+                (Seen, _turn, _since, Clearness) = (true, 0, 0, Sure);
+                Read(shot, Spot);
+                Teach(_filterRe, _filterIm, _energy, 1);
+                Teach(_longRe, _longIm, _longEnergy, 0.5);
+                return true;
+            }
+        }
+        else { _likely = null; _likelyFor = 0; }
+        if (_maybe is { } maybe)
+        {
+            // Look once more, in the next picture and with the thing in the middle. A chance likeness does not last.
+            _maybe = null;
+            Read(shot, maybe);
+            var sure = Answer(maybe, _longRe, _longIm, _longEnergy);
+            if (sure.Clear > Sure + 1 && sure.Height > 0.3)
+            {
+                Clearness = sure.Clear;
+                Spot = Sane(shot, maybe with { X = sure.X, Y = sure.Y });
+                (Seen, _turn) = (true, 0);
+                Array.Copy(_longEnergy, _energy, Cells); // what it learned just before was perhaps already the thing in front
+                for (int c = 0; c < Kinds; c++) { Array.Copy(_longRe[c], _filterRe[c], Cells); Array.Copy(_longIm[c], _filterIm[c], Cells); }
+                return true;
+            }
+        }
+        // Near the place where it vanished first, then ever further away, a few places for each picture.
+        for (int i = 0; i < 8; i++, _turn++)
+        {
+            int ring = _turn % 48;
+            double angle = ring * 2.399963, far = Math.Sqrt(ring) * 0.7 * Math.Max(Spot.W, Spot.H); // a sunflower: even steps outwards in all directions
+            double size = ((_turn / 48) % 3) switch { 0 => 1, 1 => 0.8, _ => 1.25 };
+            var at = Sane(shot, new Spot(Spot.X + Math.Cos(angle) * far, Spot.Y + Math.Sin(angle) * far, Spot.W * size, Spot.H * size));
+            Read(shot, at);
+            var there = Answer(at, _longRe, _longIm, _longEnergy);
+            if (there.Clear < Sure || there.Height < 0.2) continue;
+            _maybe = Sane(shot, at with { X = there.X, Y = there.Y });
+            break;
+        }
+        return false;
+    }
+
+    Spot Sane(Shot s, Spot p)
+    {
+        double least = Math.Max(8, s.Height * 0.02), most = Math.Min(s.Width, s.Height) * 0.95;
+        double w = p.W, h = p.H, small = Math.Min(w, h), large = Math.Max(w, h);
+        if (small < least) { w *= least / small; h *= least / small; large *= least / small; }
+        if (large > most) { w *= most / large; h *= most / large; }
+        return new(Math.Clamp(p.X, 0, s.Width - 1), Math.Clamp(p.Y, 0, s.Height - 1), w, h);
+    }
+
+    // The filter
+
+    /// <summary>Fit joins the outlines with the colours.</summary>
+    readonly record struct Peak(double X, double Y, double Height, double Clear, double Colour, double Fit);
+
+    /// <summary>What the picture shows around a spot, as brightness, two colours and the direction of edges, ready for the filter.</summary>
+    void Read(Shot s, Spot at)
+    {
+        double stepX = at.W * Around / N, stepY = at.H * Around / N;
+        int more = Math.Clamp((int)Math.Ceiling(Math.Max(stepX, stepY)), 1, 4); // several points for one cell, or fine patterns flicker
+        double share = 1.0 / (more * more);
+        for (int y = 0, i = 0; y < N; y++)
+            for (int x = 0; x < N; x++, i++)
+            {
+                double r = 0, g = 0, b = 0;
+                for (int v = 0; v < more; v++)
+                {
+                    int py = Math.Clamp((int)(at.Y + (y - N / 2 + (v + 0.5) / more) * stepY), 0, s.Height - 1) * s.Width;
+                    for (int u = 0; u < more; u++)
+                    {
+                        int p = (py + Math.Clamp((int)(at.X + (x - N / 2 + (u + 0.5) / more) * stepX), 0, s.Width - 1)) * 4;
+                        b += s.Pixels[p]; g += s.Pixels[p + 1]; r += s.Pixels[p + 2];
+                    }
+                }
+                _rgb[i * 3] = r * share; _rgb[i * 3 + 1] = g * share; _rgb[i * 3 + 2] = b * share;
+                _light[i] = (0.3 * r + 0.59 * g + 0.11 * b) * share;
+            }
+        double mean = _light.Average(), spread = 0;
+        foreach (double l in _light) spread += (l - mean) * (l - mean);
+        spread = Math.Sqrt(spread / Cells) + 8;
+        for (int y = 0, i = 0; y < N; y++)
+            for (int x = 0; x < N; x++, i++)
+            {
+                double l = _light[i], w = Window[i];
+                double gx = _light[y * N + Math.Min(x + 1, N - 1)] - _light[y * N + Math.Max(x - 1, 0)], gy = _light[Math.Min(y + 1, N - 1) * N + x] - _light[Math.Max(y - 1, 0) * N + x];
+                double edge = 1 / (Math.Sqrt(gx * gx + gy * gy) + 14);
+                _re[0][i] = (float)((l - mean) / spread * 0.5 * w);
+                _re[1][i] = (float)((_rgb[i * 3] - l) / 40 * w);
+                _re[2][i] = (float)((_rgb[i * 3 + 2] - l) / 40 * w);
+                _re[3][i] = (float)(gx * edge * w);
+                _re[4][i] = (float)(gy * edge * w);
+            }
+        Fourier.Two(_re[0], _im[0], _re[1], _im[1]);
+        Fourier.Two(_re[2], _im[2], _re[3], _im[3]);
+        Array.Clear(_im[4]); Fourier.Forward(_re[4], _im[4]);
+    }
+
+    void Teach(float[][] filterRe, float[][] filterIm, float[] energy, double rate)
+    {
+        float keep = (float)(1 - rate), add = (float)rate;
+        for (int i = 0; i < Cells; i++) energy[i] *= keep;
+        for (int c = 0; c < Kinds; c++)
+        {
+            float[] re = _re[c], im = _im[c], fr = filterRe[c], fi = filterIm[c];
+            for (int i = 0; i < Cells; i++)
+            {
+                // goal times the conjugate of the picture
+                fr[i] = keep * fr[i] + add * (Goal.Re[i] * re[i] + Goal.Im[i] * im[i]);
+                fi[i] = keep * fi[i] + add * (Goal.Im[i] * re[i] - Goal.Re[i] * im[i]);
+                energy[i] += add * (re[i] * re[i] + im[i] * im[i]);
+            }
+        }
+    }
+
+    Peak Answer(Spot at, float[][] filterRe, float[][] filterIm, float[] energy)
+    {
+        Array.Clear(_sumRe); Array.Clear(_sumIm);
+        for (int c = 0; c < Kinds; c++)
+        {
+            float[] re = _re[c], im = _im[c], fr = filterRe[c], fi = filterIm[c];
+            for (int i = 0; i < Cells; i++) { _sumRe[i] += fr[i] * re[i] - fi[i] * im[i]; _sumIm[i] += fr[i] * im[i] + fi[i] * re[i]; }
+        }
+        double floor = 0;
+        foreach (float e in energy) floor += e;
+        float ground = (float)(floor / Cells * 0.03) + 1e-6f;
+        for (int i = 0; i < Cells; i++) { float d = 1 / (energy[i] + ground); _sumRe[i] *= d; _sumIm[i] *= d; }
+        Fourier.Back(_sumRe, _sumIm);
+
+        int best = 0;
+        for (int i = 1; i < Cells; i++) if (_sumRe[i] > _sumRe[best]) best = i;
+        int bx = best % N, by = best / N;
+        double sum = 0, squares = 0; int count = 0;
+        for (int y = 0, i = 0; y < N; y++)
+            for (int x = 0; x < N; x++, i++)
+            {
+                if (Math.Abs(x - bx) <= 5 && Math.Abs(y - by) <= 5) continue;
+                sum += _sumRe[i]; squares += (double)_sumRe[i] * _sumRe[i]; count++;
+            }
+        double mean = sum / count, high = _sumRe[best];
+        double clear = (high - mean) / (Math.Sqrt(Math.Max(squares / count - mean * mean, 0)) + 1e-6);
+
+        // The colours pull the peak along when the thing turns and its outlines change.
+        _colours.Map(_rgb, _alike);
+        double weight = _colours.Tell ? 0.5 : 0, top = double.MinValue;
+        double Joined(int x, int y) => _sumRe[y * N + x] + weight * Colours.Contrast(_alike, x, y);
+        int fx = bx, fy = by;
+        if (weight > 0)
+            for (int y = Colours.Rim; y < N - Colours.Rim; y++) for (int x = Colours.Rim; x < N - Colours.Rim; x++)
+                if (Joined(x, y) is var j && j > top) (top, fx, fy) = (j, x, y);
+        double Between(double a, double m, double c) // the top of the parabola through three cells
+        {
+            double bend = a - 2 * m + c;
+            return bend < 0 ? Math.Clamp((a - c) / (2 * bend), -0.5, 0.5) : 0;
+        }
+        double fit = Joined(fx, fy), dx = 0, dy = 0;
+        if (fx is > 0 and < N - 1) dx = Between(Joined(fx - 1, fy), fit, Joined(fx + 1, fy));
+        if (fy is > 0 and < N - 1) dy = Between(Joined(fx, fy - 1), fit, Joined(fx, fy + 1));
+        return new(at.X + (fx + dx - N / 2) * at.W * Around / N, at.Y + (fy + dy - N / 2) * at.H * Around / N, high, clear, Colours.Contrast(_alike, fx, fy), fit);
+    }
+
+    static float[][] Planes() => [.. Enumerable.Range(0, Kinds).Select(_ => new float[Cells])];
+
+    static float[] MakeWindow()
+    {
+        var w = new float[Cells];
+        for (int y = 0; y < N; y++) for (int x = 0; x < N; x++)
+            w[y * N + x] = (float)(0.25 * (1 - Math.Cos(2 * Math.PI * x / N)) * (1 - Math.Cos(2 * Math.PI * y / N)));
+        return w;
+    }
+
+    static (float[], float[]) MakeGoal()
+    {
+        float[] re = new float[Cells], im = new float[Cells];
+        for (int y = 0; y < N; y++) for (int x = 0; x < N; x++)
+            re[y * N + x] = (float)Math.Exp(-(Math.Pow(x - N / 2, 2) + Math.Pow(y - N / 2, 2)) / (2 * 2.0 * 2.0));
+        Fourier.Forward(re, im);
+        return (re, im);
+    }
+
+    // Where does the thing under the finger end?
+
+    /// <summary>The box that holds the most worth and what lies in the middle of these n x n cells; null if nothing there is worth anything.</summary>
+    internal static (int Left, int Right, int Top, int Bottom)? BestBox(double[] worth, int n)
+    {
+        // Only what hangs together with the middle counts; gaps of one cell do not matter.
+        var reached = new bool[n * n];
+        var next = new Queue<int>();
+        void Visit(int cx, int cy, int gap)
+        {
+            for (int gy = Math.Max(0, cy - gap); gy <= Math.Min(n - 1, cy + gap); gy++) for (int gx = Math.Max(0, cx - gap); gx <= Math.Min(n - 1, cx + gap); gx++)
+                if (worth[gy * n + gx] > 0 && !reached[gy * n + gx]) { reached[gy * n + gx] = true; next.Enqueue(gy * n + gx); }
+        }
+        Visit(n / 2, n / 2, 3);
+        while (next.Count > 0) { int i = next.Dequeue(); Visit(i % n, i / n, 2); }
+        for (int i = 0; i < worth.Length; i++) if (worth[i] > 0 && !reached[i]) worth[i] = -0.3;
+        // For each pair of rows, the best stretch to the left and to the right of the middle.
+        double most = 0;
+        (int, int, int, int)? best = null;
+        var column = new double[n];
+        for (int t = n / 2; t >= 0; t--)
+        {
+            Array.Clear(column);
+            for (int gx = 0; gx < n; gx++) for (int gy = t; gy < n / 2; gy++) column[gx] += worth[gy * n + gx];
+            for (int d = n / 2; d < n; d++)
+            {
+                for (int gx = 0; gx < n; gx++) column[gx] += worth[d * n + gx];
+                double sum = 0, bestLeft = double.MinValue, bestRight = 0; int l = n / 2, r = n / 2;
+                for (int gx = n / 2; gx >= 0; gx--) if ((sum += column[gx]) > bestLeft) (bestLeft, l) = (sum, gx);
+                sum = 0;
+                for (int gx = n / 2 + 1; gx < n; gx++) if ((sum += column[gx]) > bestRight) (bestRight, r) = (sum, gx);
+                if (bestLeft + bestRight > most) (most, best) = (bestLeft + bestRight, (l, r, t, d));
+            }
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// The box around the thing at this point. Learns which colours lie at the point and which far around it, and takes the
+    /// box that holds the most of the first and the least of the others; then once more with the colours of that box.
+    /// </summary>
+    public static Spot Outline(Shot s, double x, double y)
+    {
+        const int n = 72, bins = 8 * 8 * 8;
+        double reach = s.Height * 0.36, step = 2 * reach / n;
+        var kind = new int[n * n]; // the colour of each point of a grid around the finger, or -1 beyond the picture
+        for (int gy = 0; gy < n; gy++) for (int gx = 0; gx < n; gx++)
+        {
+            int px = (int)Math.Floor(x - reach + (gx + 0.5) * step), py = (int)Math.Floor(y - reach + (gy + 0.5) * step);
+            int i = (py * s.Width + px) * 4;
+            kind[gy * n + gx] = px < 0 || py < 0 || px >= s.Width || py >= s.Height ? -1 : (s.Pixels[i] >> 5) * 64 + (s.Pixels[i + 1] >> 5) * 8 + (s.Pixels[i + 2] >> 5);
+        }
+        var usual = new Spot(x, y, s.Height * 0.12, s.Height * 0.12);
+        const int first = 2; // cells: about as large as a fingertip's middle
+        int left = n / 2 - first, right = n / 2 + first, top = left, bottom = right;
+        var worth = new double[n * n];
+        for (int round = 0; round < 4; round++)
+        {
+            double[] mine = new double[bins], others = new double[bins];
+            double mineAll = 0, othersAll = 0;
+            int gapX = Math.Max(2, (right - left) / 8), gapY = Math.Max(2, (bottom - top) / 8);
+            for (int gy = 0; gy < n; gy++) for (int gx = 0; gx < n; gx++)
+            {
+                int k = kind[gy * n + gx];
+                if (k < 0) continue;
+                if (gx >= left && gx <= right && gy >= top && gy <= bottom)
+                {
+                    // Only the oval inside the box: what shows in its corners would otherwise soon count as part of the thing.
+                    double u = (2.0 * gx - left - right) / (right - left + 1), v = (2.0 * gy - top - bottom) / (bottom - top + 1);
+                    if (u * u + v * v < 0.8) { mine[k]++; mineAll++; }
+                }
+                else if (round == 0 ? Math.Max(Math.Abs(gx - n / 2), Math.Abs(gy - n / 2)) > n / 6 : gx < left - gapX || gx > right + gapX || gy < top - gapY || gy > bottom + gapY) { others[k]++; othersAll++; }
+            }
+            if (mineAll < 4 || othersAll < 50) return usual;
+            for (int i = 0; i < worth.Length; i++)
+            {
+                if (kind[i] < 0) { worth[i] = -1; continue; }
+                double p = mine[kind[i]] / mineAll, q = others[kind[i]] / othersAll;
+                double by = p + q < 1e-9 ? -0.3 : (p - q) / (p + q + 0.002) - 0.12;
+                worth[i] = by < 0 ? by * 0.3 : by; // hardly anything is a box, so its corners may show what is behind
+            }
+            if (BestBox(worth, n) is not { } box) return usual;
+            (left, right, top, bottom) = box;
+        }
+        double w = (right - left + 1) * step, h = (bottom - top + 1) * step;
+        // As large as all that was looked at: that is the ground or the sky. Hardly anything: a pattern on something larger.
+        if (w > reach * 1.8 || h > reach * 1.8 || w * h < Math.Pow(s.Height * 0.03, 2)) return usual;
+        double longer = Math.Max(w, h), least = longer / 3.5; // a very thin box sees too little
+        return new(x - reach + (left + right + 1) / 2.0 * step, y - reach + (top + bottom + 1) / 2.0 * step, Math.Max(w, least), Math.Max(h, least));
+    }
+}
+
+/// <summary>Which colours belong to the thing, and which to what is around it.</summary>
+sealed class Colours
+{
+    const int N = Fourier.N, Half = 12; // the thing takes up 64 / 2.6 cells
+    public const int Rim = 17;          // from its middle to the end of the ring around it
+    const int Bins = 512;
+    readonly double[] _mine = new double[Bins], _others = new double[Bins], _share = new double[Bins];
+    readonly double[] _map = new double[(N + 1) * (N + 1)];
+    double[] _sums = [];
+
+    /// <summary>How much more of its colours lie inside than around it, usually: from 0, no difference, to 1.</summary>
+    public double Usual { get; private set; }
+    /// <summary>Whether the colours differ enough to tell the thing from the rest.</summary>
+    public bool Tell => Usual > 0.3;
+
+    static int Bin(double r, double g, double b) => (int)r >> 5 << 6 | (int)g >> 5 << 3 | (int)b >> 5;
+
+    public void Learn(double[] rgb, double rate)
+    {
+        double[] mine = new double[Bins], others = new double[Bins];
+        double m = 0, o = 0;
+        for (int y = 0, i = 0; y < N; y++) for (int x = 0; x < N; x++, i++)
+        {
+            int k = Bin(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]);
+            double u = (x - N / 2) / (double)Half, v = (y - N / 2) / (double)Half;
+            if (u * u + v * v < 0.8) { mine[k]++; m++; }
+            else if (Math.Abs(u) > 1.2 || Math.Abs(v) > 1.2) { others[k]++; o++; }
+        }
+        for (int k = 0; k < Bins; k++)
+        {
+            _mine[k] += (mine[k] / m - _mine[k]) * rate; _others[k] += (others[k] / o - _others[k]) * rate;
+            _share[k] = _mine[k] / (_mine[k] + _others[k] + 0.003);
+        }
+        Map(rgb, _map);
+        Usual += (Contrast(_map, N / 2, N / 2) - Usual) * Math.Min(1, rate * 2);
+    }
+
+    /// <summary>Sums from the corner up to each cell, from which the average of any box is quickly told.</summary>
+    public void Map(double[] rgb, double[] sums)
+    {
+        for (int y = 0, i = 0; y < N; y++)
+        {
+            double row = 0;
+            for (int x = 0; x < N; x++, i++) sums[(y + 1) * (N + 1) + x + 1] = sums[y * (N + 1) + x + 1] + (row += _share[Bin(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2])]);
+        }
+    }
+
+    static double Sum(double[] s, int wide, int l, int t, int r, int b) => s[b * wide + r] - s[t * wide + r] - s[b * wide + l] + s[t * wide + l];
+
+    /// <summary>How well a box of the usual size fits around this cell.</summary>
+    public static double Contrast(double[] sums, int x, int y)
+    {
+        if (x < Rim || y < Rim || x >= N - Rim || y >= N - Rim) return 0;
+        double inside = Sum(sums, N + 1, x - Half, y - Half, x + Half + 1, y + Half + 1), all = Sum(sums, N + 1, x - Rim, y - Rim, x + Rim + 1, y + Rim + 1);
+        const double own = (2 * Half + 1) * (2 * Half + 1), ring = (2 * Rim + 1) * (2 * Rim + 1) - own;
+        return inside / own - (all - inside) / ring;
+    }
+
+    /// <summary>All that hangs together with the middle of this spot and has these colours.</summary>
+    public Spot? Whole(Shot s, Spot at)
+    {
+        const int n = 48;
+        double reach = 1.6 * Math.Max(at.W, at.H), step = 2 * reach / n;
+        var worth = new double[n * n];
+        for (int gy = 0; gy < n; gy++) for (int gx = 0; gx < n; gx++)
+        {
+            int px = (int)Math.Floor(at.X - reach + (gx + 0.5) * step), py = (int)Math.Floor(at.Y - reach + (gy + 0.5) * step), i = (py * s.Width + px) * 4;
+            double v = px < 0 || py < 0 || px >= s.Width || py >= s.Height ? -1 : 2 * _share[Bin(s.Pixels[i + 2], s.Pixels[i + 1], s.Pixels[i])] - 1;
+            worth[gy * n + gx] = v < 0 ? v * 0.3 : v;
+        }
+        if (ObjectTracker.BestBox(worth, n) is not { } b) return null;
+        double w = (b.Right - b.Left + 1) * step, h = (b.Bottom - b.Top + 1) * step, least = Math.Max(w, h) / 3.5;
+        return new(at.X - reach + (b.Left + b.Right + 1) / 2.0 * step, at.Y - reach + (b.Top + b.Bottom + 1) / 2.0 * step, Math.Max(w, least), Math.Max(h, least));
+    }
+
+    /// <summary>Where in the whole picture something of these colours and about this size is, no further away than this.</summary>
+    public Spot? Find(Shot s, Spot was, double reach)
+    {
+        const int step = 2;
+        int w = s.Width / step, h = s.Height / step, wide = w + 1;
+        if (_sums.Length != wide * (h + 1)) _sums = new double[wide * (h + 1)];
+        for (int y = 0; y < h; y++)
+        {
+            double row = 0;
+            for (int x = 0; x < w; x++)
+            {
+                int i = (y * step * s.Width + x * step) * 4;
+                _sums[(y + 1) * wide + x + 1] = _sums[y * wide + x + 1] + (row += _share[Bin(s.Pixels[i + 2], s.Pixels[i + 1], s.Pixels[i])]);
+            }
+        }
+        double most = Usual * 0.6; Spot? best = null;
+        foreach (double size in new[] { 1, 0.75, 0.55, 1.3 })
+            foreach (double shape in new[] { 1, 1.4, 0.7 }) // from the side a car is wider than from behind
+            {
+                int hw = Math.Max(1, (int)(was.W * size * Math.Sqrt(shape) / step / 2)), hh = Math.Max(1, (int)(was.H * size / Math.Sqrt(shape) / step / 2)), rw = hw + Math.Max(1, hw * 2 / 5), rh = hh + Math.Max(1, hh * 2 / 5);
+                double own = (2 * hw + 1) * (2 * hh + 1);
+                for (int y = hh + 1; y < h - hh - 1; y++) for (int x = hw + 1; x < w - hw - 1; x++)
+                {
+                    double inside = Sum(_sums, wide, x - hw, y - hh, x + hw + 1, y + hh + 1);
+                    if (inside < most * own) continue;
+                    double far = Math.Sqrt(Math.Pow(x * step - was.X, 2) + Math.Pow(y * step - was.Y, 2));
+                    if (far > reach) continue;
+                    int l = Math.Max(0, x - rw), t = Math.Max(0, y - rh), r = Math.Min(w, x + rw + 1), b = Math.Min(h, y + rh + 1); // at the edge there is less around it
+                    double all = Sum(_sums, wide, l, t, r, b), ring = (r - l) * (b - t) - own;
+                    double fit = (inside / own - (all - inside) / ring) * (1 - 0.15 * far / reach) * (1 - 0.1 * Math.Abs(Math.Log(size))); // near and as large as before is likelier
+                    if (fit > most) (most, best) = (fit, new Spot(x * step + step / 2.0, y * step + step / 2.0, (2 * hw + 1) * step, (2 * hh + 1) * step));
+                }
+            }
+        return best;
+    }
+}
+
+/// <summary>Fourier transforms of pictures of 64 x 64 points, in place.</summary>
+static class Fourier
+{
+    public const int N = 64;
+    const int Bits = 6;
+    static readonly float[] Cos = [.. Enumerable.Range(0, N / 2).Select(i => (float)Math.Cos(2 * Math.PI * i / N))];
+    static readonly float[] Sin = [.. Enumerable.Range(0, N / 2).Select(i => (float)Math.Sin(2 * Math.PI * i / N))];
+    static readonly int[] Mirror = [.. Enumerable.Range(0, N).Select(i => { int r = 0; for (int b = 0; b < Bits; b++) if ((i >> b & 1) != 0) r |= 1 << (Bits - 1 - b); return r; })];
+
+    public static void Forward(float[] re, float[] im) => All(re, im, -1);
+
+    /// <summary>Two pictures at once, as the two halves of one of complex numbers.</summary>
+    public static void Two(float[] re, float[] im, float[] re2, float[] im2)
+    {
+        Array.Copy(re2, im, re.Length);
+        Forward(re, im);
+        for (int y = 0; y < N; y++) for (int x = 0; x < N; x++)
+        {
+            int i = y * N + x, j = (N - y) % N * N + (N - x) % N;
+            if (j < i) continue;
+            float a = re[i], b = im[i], c = re[j], d = im[j];
+            re[i] = re[j] = (a + c) / 2; im[i] = (b - d) / 2; im[j] = -im[i];
+            re2[i] = re2[j] = (b + d) / 2; im2[i] = (c - a) / 2; im2[j] = -im2[i];
+        }
+    }
+
+    public static void Back(float[] re, float[] im)
+    {
+        All(re, im, 1);
+        for (int i = 0; i < re.Length; i++) { re[i] /= N * N; im[i] /= N * N; }
+    }
+
+    static void All(float[] re, float[] im, int sign)
+    {
+        for (int i = 0; i < N; i++) Line(re, im, i * N, 1, sign);
+        for (int i = 0; i < N; i++) Line(re, im, i, N, sign);
+    }
+
+    static void Line(float[] re, float[] im, int from, int step, int sign)
+    {
+        Span<float> r = stackalloc float[N], m = stackalloc float[N];
+        for (int i = 0; i < N; i++) { r[Mirror[i]] = re[from + i * step]; m[Mirror[i]] = im[from + i * step]; }
+        for (int size = 2; size <= N; size *= 2)
+        {
+            int half = size / 2, turn = N / size;
+            for (int start = 0; start < N; start += size)
+                for (int k = 0; k < half; k++)
+                {
+                    float c = Cos[k * turn], s = sign * Sin[k * turn];
+                    int a = start + k, b = a + half;
+                    float tr = r[b] * c - m[b] * s, ti = r[b] * s + m[b] * c;
+                    r[b] = r[a] - tr; m[b] = m[a] - ti; r[a] += tr; m[a] += ti;
+                }
+        }
+        for (int i = 0; i < N; i++) { re[from + i * step] = r[i]; im[from + i * step] = m[i]; }
+    }
+}

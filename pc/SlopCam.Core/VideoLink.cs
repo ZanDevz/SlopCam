@@ -84,6 +84,9 @@ public sealed class VideoLink : IDisposable
         lock (_gate) _send(_cipher.Seal(UdpKind.Echo, b));
     }
 
+    /// <summary>Tells where the thing is that the camera follows. The next one says the same, so a lost one is no loss.</summary>
+    public void Tell(byte[] mark) { lock (_gate) _send(_cipher.Seal(UdpKind.Track, mark)); }
+
     /// <summary>Sends packets again that got lost. The very same bytes, so no nonce is used for two different contents.</summary>
     public void Resend(uint[] missing)
     {

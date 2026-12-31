@@ -114,7 +114,7 @@ public sealed class RecordCipher(byte[] key) : IDisposable
     public void Dispose() => _aes.Dispose();
 }
 
-public enum UdpKind : byte { Control = 1, Report = 2, Video = 3, Echo = 4 }
+public enum UdpKind : byte { Control = 1, Report = 2, Video = 3, Echo = 4, Track = 5 }
 
 /// <summary>
 /// One direction of the UDP channel: 'S' 'C' kind session sequence, then the sealed content. The sequence number doubles

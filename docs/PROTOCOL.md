@@ -11,7 +11,7 @@ The QR code holds a link: `slopcam://pair?v=1&h=<ip,ip>&p=47800&k=<key>&n=<PC na
 
 | From | Bytes |
 | --- | --- |
-| PC | `SLOP`, version `2`, 16-byte nonce, 65-byte P-256 public key |
+| PC | `SLOP`, version `3`, 16-byte nonce, 65-byte P-256 public key |
 | Phone | 16-byte nonce, 65-byte public key, 32-byte proof |
 | PC | `1` and its own 32-byte proof, or 33 zero bytes: refused |
 
@@ -27,7 +27,7 @@ After this, every TCP message is a record: length (`u32`), then AES-128-GCM ciph
 | PC to phone | Content |
 | --- | --- |
 | 1 frame | key frame flag (`u8`), time (`i64` µs), width, height (`u16`), H.264 in Annex B form. Only when UDP does not get through |
-| 2 status | JSON: `video`, `gameFound`, `focused`, `inputEnabled`, `encoder`, `calibration`, `calibrated`, `freecam` (`off`, `checking`, `on`, `missing`), `recording` (`off`, `starting`, `recording`), `zoomShift` (doublings that the PC's own mouse wheel added to the phone's zoom; the phone shows the sum), `shown` (width over height of the part of the picture to show). At least every 2 s |
+| 2 status | JSON: `video`, `gameFound`, `focused`, `inputEnabled`, `encoder`, `calibration`, `calibrated`, `freecam` (`off`, `checking`, `on`, `missing`), `recording` (`off`, `starting`, `recording`), `zoomShift` (doublings that the PC's own mouse wheel added to the phone's zoom; the phone shows the sum), `shown` (width over height of the part of the picture to show), `track` (`off`, `ready`, `following`, `searching`, `lost`), `trackYaw` and `trackPitch` (where the camera looks, counted like the phone's own yaw and pitch). At least every 2 s |
 | 4 clip | JSON: `id`, `stage` (`starting`, `recording`, `saving`, `ready`, `failed`), `photo`, `size`, `seconds` |
 | 5 chunk | clip id (`u32`), offset (`i64`), data |
 
@@ -42,6 +42,7 @@ After this, every TCP message is a record: length (`u32`), then AES-128-GCM ciph
 | 7 got | clip id (`u32`): safely in the gallery |
 | 8 freecam | `1` turn on, `0` turn off, `2` the user says it is on |
 | 9 use TCP | no UDP came through: send the video here |
+| 10 track | `0` stop, `1` get ready, `2` follow what is here: middle x, y, width, height (`f32` each, 0 to 1 of the filmed picture). Width and height 0: the PC finds out how large it is |
 
 Clips are recorded on the PC by a second encoder, so the live picture may shrink or break without touching them. The phone asks for the
 next part after every 64 KB, and carries on where it stopped after a reconnect.
@@ -57,6 +58,7 @@ next part after every 64 KB, and carries on where it stopped after a reconnect.
 | 2 report | up, at least every 45 ms | clock (`u32` ms), received, lost, queue in ms (`u16`), key frame wanted (`u8`), count (`u8`), missing sequence numbers (`u32` each, up to 64) |
 | 3 video | down | frame (`u32`), part, parts (`u16`), key (`u8`), time (`i64`), sent at (`u32` ms), width, height (`u16`), up to 1180 bytes of H.264 |
 | 4 echo | down | the clock of a report, to measure the ping |
+| 5 track | down | `1` following or `2` searching (`u8`), then middle x, y, width, height (`f32` each, 0 to 1 of the filmed picture): where the phone draws the frame |
 
 Missing packets are sent again when asked for, for up to 0.7 seconds. Only then does the phone ask for a key frame, which takes the PC most of a second. The PC lowers the bit rate when packets get lost or start to queue, and raises it again later.
 
@@ -75,6 +77,19 @@ Tilt and shake never reach the game: most freecams have no key for leaning, and 
 
 Angles and zoom are running totals. A lost packet therefore costs nothing: the next one carries the full answer.
 If no packet arrives for 300 ms, the PC releases every key and mouse button.
+
+## Following an object
+
+The PC does it, because it has the picture first and without loss. A second, small copy of the game's picture (256 pixels on its shorter
+side) goes to `ObjectTracker`. It learns a pattern of the object and its colours, and looks for both in every picture. When something
+covers the object it searches a wider area, for up to 6 seconds, and then gives up (`lost`).
+
+`FollowControl` knows how the freecam's spring trails behind the mouse, so it can tell the object's own movement from the camera's, and
+aims at where the object will be. The mouse still goes through `InputMapper`, so it stops with everything else when Roblox is not in
+front, freecam is off or the phone is gone.
+
+Meanwhile the phone's own yaw and pitch are ignored. When following ends, the status says where the camera looks. The phone goes on from
+there and raises `epoch`, so the camera does not jump.
 
 ## Is freecam on?
 

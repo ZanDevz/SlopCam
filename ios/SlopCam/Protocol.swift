@@ -106,9 +106,32 @@ struct ControlState {
     }
 }
 
+/// Something in the filmed picture: its middle and size, from 0 to 1. A size of 0 lets the PC find out how large it is.
+struct Box: Equatable {
+    var x: Float, y: Float, w: Float = 0, h: Float = 0, searching = false
+
+    var bytes: Data {
+        var d = Data()
+        for f in [x, y, w, h] { d.append(big: f) }
+        return d
+    }
+
+    init(x: Float, y: Float, w: Float = 0, h: Float = 0, searching: Bool = false) {
+        self.x = x; self.y = y; self.w = w; self.h = h; self.searching = searching
+    }
+
+    /// From a packet of the PC. Nil for nonsense.
+    init?(packet c: Data) {
+        guard c.count == 17, let state = c.first, state == 1 || state == 2 else { return nil }
+        let v = (0..<4).map { Float(bitPattern: c.big(UInt32.self, at: 1 + 4 * $0)) }
+        guard v.allSatisfy({ $0.isFinite && abs($0) <= 4 }) else { return nil }
+        self.init(x: v[0], y: v[1], w: v[2], h: v[3], searching: state == 2)
+    }
+}
+
 /// One direction of the UDP channel. The sequence number doubles as the nonce, so it never repeats within a session.
 struct UdpCipher {
-    enum Kind { static let control: UInt8 = 1, report: UInt8 = 2, video: UInt8 = 3, echo: UInt8 = 4 }
+    enum Kind { static let control: UInt8 = 1, report: UInt8 = 2, video: UInt8 = 3, echo: UInt8 = 4, track: UInt8 = 5 }
     static let header = 11
     let key: SymmetricKey, session: UInt32
     private var next: UInt32 = 0

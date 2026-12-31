@@ -27,7 +27,11 @@ struct CameraView: View {
                     if model.settings.grid { Grid() }
                 }
                 .frame(width: height * model.aspect, height: height).padding(.top, top)
-                TouchSurface(onLook: model.look, onPinch: { model.pinch(by: $0) }).frame(width: full.width, height: full.height)
+                TouchSurface(onLook: model.look, onPinch: { model.pinch(by: $0) }).frame(width: full.width, height: full.height).allowsHitTesting(model.tracking != .picking)
+                Group {
+                    if model.tracking == .picking { ObjectPicker(onPick: model.pick) } else if let mark = model.mark { TrackMark(mark: mark) }
+                }
+                .frame(width: height * model.aspect, height: height).clipped().padding(.top, top)
             }
             .frame(width: full.width, height: full.height, alignment: .top).ignoresSafeArea()
 
@@ -50,7 +54,15 @@ struct CameraView: View {
         if tray {
             Tray(model: model).padding(.horizontal, 10).padding(.bottom, 10).transition(.move(edge: .bottom).combined(with: .opacity))
         } else {
-            Lift(onLift: model.lift).opacity(model.armed ? 1 : 0.4).frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 12).padding(.bottom, 10).transition(.opacity)
+            HStack(alignment: .bottom) {
+                let free = model.tracking.rawValue < Tracking.following.rawValue // otherwise the PC steers
+                Steer(onSteer: model.steer).opacity(model.armed && free ? 1 : 0.4)
+                Spacer()
+                VStack(spacing: 10) {
+                    RoundButton(icon: "viewfinder", label: text(model.tracking == .off ? "track" : "track_stop"), on: model.tracking != .off) { model.toggleTracking() }
+                    Lift(onLift: model.lift)
+                }.opacity(model.armed ? 1 : 0.4)
+            }.padding(.horizontal, 12).padding(.bottom, 10).transition(.opacity)
         }
         ZStack(alignment: .bottom) {
             if !wheel {
@@ -212,6 +224,7 @@ private struct Message: View {
         case .freecamFirst: offer ? nil : "note_freecam_first"
         case .calibrated: "note_calibrated"
         case .calibrationFailed: "note_calibration_failed"
+        case .trackLost: "note_track_lost"
         case nil: nil
         }
     }
@@ -239,7 +252,7 @@ private struct Message: View {
         case .freecamMissing: return "msg_freecam_missing"
         case .inputOff: return "msg_input_off"
         case .notFocused: return "msg_not_focused"
-        case .ready: return nil
+        case .ready: return model.tracking == .picking ? "msg_track_pick" : model.tracking == .searching ? "msg_track_searching" : nil
         }
     }
 
@@ -257,7 +270,7 @@ private struct Message: View {
                 }
             }
             .padding(.horizontal, 18).padding(.vertical, 12).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .frame(maxWidth: 340).padding(.horizontal, 24)
+            .frame(maxWidth: 340).padding(.horizontal, 24).allowsHitTesting(model.tracking != .picking)
         }
     }
 }
@@ -328,6 +341,81 @@ private struct Joystick: View {
             withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { knob = .zero }
         }
         .accessibilityLabel(text("move"))
+    }
+}
+
+/// A steering wheel laid flat: the further from the middle, the tighter the bend. Springs back to straight ahead.
+private struct Steer: View {
+    let onSteer: (Float) -> Void
+    @State private var knob: CGFloat = 0
+    @GestureState private var touching = false
+    private let width: CGFloat = 164, height: CGFloat = 52
+
+    var body: some View {
+        let reach = (width - height) / 2
+        ZStack {
+            HStack {
+                Image(systemName: "arrow.turn.up.left"); Spacer(); Image(systemName: "arrow.turn.up.right")
+            }.font(.system(size: 16, weight: .medium)).foregroundColor(.white.opacity(0.8)).padding(.horizontal, 14)
+            Circle().fill(.white.opacity(0.92)).frame(width: 40, height: 40).offset(x: knob)
+        }
+        .frame(width: width, height: height).background(Look.glass, in: Capsule()).overlay(Capsule().stroke(.white.opacity(0.22))).contentShape(Capsule())
+        .gesture(DragGesture(minimumDistance: 0).updating($touching) { _, on, _ in on = true }.onChanged { g in
+            knob = min(max(g.location.x - width / 2, -reach), reach)
+            onSteer(Float(knob / reach))
+        })
+        .onChange(of: touching) { on in
+            guard !on else { return }
+            onSteer(0)
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) { knob = 0 }
+        }
+        .accessibilityLabel(text("steer"))
+    }
+}
+
+/// Waits for a tap on something, or for a box drawn around it. Answers from the middle, in heights of the picture.
+private struct ObjectPicker: View {
+    let onPick: (CGPoint, CGSize) -> Void
+    @State private var drawn: CGRect?
+
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .topLeading) {
+                Color.black.opacity(0.25)
+                if let r = drawn { Rectangle().stroke(Look.amber, lineWidth: 2).frame(width: r.width, height: r.height).offset(x: r.minX, y: r.minY) }
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { d in
+                guard drawn != nil || hypot(d.translation.width, d.translation.height) > 10 else { return }
+                drawn = CGRect(x: min(d.startLocation.x, d.location.x), y: min(d.startLocation.y, d.location.y), width: abs(d.translation.width), height: abs(d.translation.height))
+            }.onEnded { d in
+                let r = drawn ?? CGRect(origin: d.startLocation, size: .zero), h = max(g.size.height, 1)
+                drawn = nil
+                Haptic.press()
+                onPick(CGPoint(x: (r.midX - g.size.width / 2) / h, y: (r.midY - g.size.height / 2) / h), CGSize(width: r.width / h, height: r.height / h))
+            })
+        }.accessibilityLabel(text("track_pick"))
+    }
+}
+
+/// Four corners around what the camera follows, like the focus frame of a camera. White while it is out of sight.
+private struct TrackMark: View {
+    let mark: Mark
+
+    var body: some View {
+        Canvas { context, size in
+            let c = CGPoint(x: size.width / 2 + mark.x * size.height, y: size.height / 2 + mark.y * size.height)
+            let w = max(mark.w * size.height / 2, 16), h = max(mark.h * size.height / 2, 16), arm = min(w, h, 18)
+            var p = Path()
+            for sx in [CGFloat(-1), 1] {
+                for sy in [CGFloat(-1), 1] {
+                    let corner = CGPoint(x: c.x + w * sx, y: c.y + h * sy)
+                    p.move(to: CGPoint(x: corner.x - arm * sx, y: corner.y)); p.addLine(to: corner)
+                    p.addLine(to: CGPoint(x: corner.x, y: corner.y - arm * sy))
+                }
+            }
+            context.stroke(p, with: .color(mark.searching ? .white.opacity(0.6) : Look.amber), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+        }.allowsHitTesting(false)
     }
 }
 

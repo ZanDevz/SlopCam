@@ -40,6 +40,7 @@ public sealed class InputMapper(IInputSink sink)
     bool _hasBaseline, _rightDown;
     LeadFilter _turn = new(), _tilt = new();
     double _turned, _pace; // degrees since the last Glide, and smoothed degrees per second
+    FollowControl? _follow;
     double _zoomShift; // doublings that somebody added with the PC's own mouse wheel
     double _zoomed; // how far the wheel has taken the freecam, as Tuning.Effort
 
@@ -74,14 +75,11 @@ public sealed class InputMapper(IInputSink sink)
         if (WantsRight(next)) SetRight(true); // before the motion, or the game ignores it
 
         float yaw = next.Yaw - last.Yaw, pitch = next.Pitch - last.Pitch;
-        if (Math.Abs(yaw) <= MaxStepDegrees && Math.Abs(pitch) <= MaxStepDegrees)
+        if (_follow is null && Math.Abs(yaw) <= MaxStepDegrees && Math.Abs(pitch) <= MaxStepDegrees)
         {
             // Positive yaw looks right, positive pitch looks up; screen y grows downwards.
             // The freecam turns less when zoomed in; the phone's angle stays the camera's angle.
-            double counts = Tuning.CountsPerDegree * Tuning.EffortAt(Fps) * Tuning.Slowdown(Tuning.FovAt(Zoom(next)));
-            _turned += Math.Abs(yaw) + Math.Abs(pitch);
-            _turn.Add(yaw * counts);
-            _tilt.Add(-pitch * counts * PitchRatio);
+            Turn(yaw, pitch);
         }
 
         double perUnit = Tuning.FovPerNotch / 120 / Tuning.EffortAt(Fps);
@@ -89,15 +87,58 @@ public sealed class InputMapper(IInputSink sink)
         if (wheel != 0) { sink.Wheel(wheel); _zoomed += wheel * perUnit; }
     }
 
+    double CountsPerDegree => Tuning.CountsPerDegree * Tuning.EffortAt(Fps) * Tuning.Slowdown(Fov);
+    /// <summary>The field of view the game should have now, in degrees from top to bottom.</summary>
+    public double Fov => Tuning.FovAt(Zoom(_now));
+
+    void Turn(double yaw, double pitch)
+    {
+        double counts = CountsPerDegree;
+        _turned += Math.Abs(yaw) + Math.Abs(pitch);
+        _turn.Add(yaw * counts);
+        _tilt.Add(-pitch * counts * PitchRatio);
+    }
+
+    // Following something in the picture. Meanwhile the phone moves and zooms the camera, but does not turn it.
+
+    const double UsualTilt = -10; // the phone counts from how the freecam usually looks at first; see MotionEngine
+    public bool Following => _follow != null;
+    /// <summary>Where the camera looks, counted like the phone's yaw and pitch. The phone goes on from here afterwards.</summary>
+    public (double Yaw, double Pitch) Looks { get; private set; }
+
+    /// <returns>False if nobody is steering at the moment.</returns>
+    public bool Follow()
+    {
+        if (!_hasBaseline) return false;
+        _follow ??= new(_now.Yaw, _now.Pitch, Tuning.LagSeconds);
+        Looks = (_follow.Yaw, _follow.Pitch);
+        return true;
+    }
+
+    /// <summary>What is followed was seen in this direction; see <see cref="FollowControl.Seen"/>.</summary>
+    public void Seen(double x, double y, double age) => _follow?.Seen(x, y, age, _follow.Pitch + UsualTilt);
+
+    public void Unfollow()
+    {
+        if (_follow is { } f) Looks = (f.Yaw, f.Pitch);
+        _follow = null;
+    }
+
     /// <summary>Moves the mouse towards where the phone points.</summary>
     /// <param name="dt">Seconds since the last call.</param>
     public void Glide(double dt)
     {
         if (!_hasBaseline || dt <= 0) return;
+        if (_follow is { } f)
+        {
+            var (yaw, pitch) = f.Step(dt, -80 - UsualTilt, 84 - UsualTilt);
+            if (yaw != 0 || pitch != 0) Turn(yaw, pitch);
+        }
         _pace += (_turned / dt - _pace) * (1 - Math.Exp(-dt / 0.04));
         _turned = 0;
         int dx = _turn.Step(dt, Tuning.LagSeconds), dy = _tilt.Step(dt, Tuning.LagSeconds);
         if (dx != 0 || dy != 0) sink.MoveMouse(dx, dy);
+        if (_follow != null) { double counts = CountsPerDegree; _follow.Moved(dx / counts, -dy / counts / PitchRatio, dt); }
         // Letting go any earlier would cut off the last bit of the movement.
         if (_rightDown && !WantsRight(_now) && _turn.Settled && _tilt.Settled) SetRight(false);
     }
@@ -113,6 +154,7 @@ public sealed class InputMapper(IInputSink sink)
     /// <summary>Lets go of everything and forgets the reference pose, so resuming never makes the camera jump.</summary>
     public void ReleaseAll()
     {
+        Unfollow();
         foreach (var k in _down.ToArray()) Set(k, false);
         SetRight(false);
         (_turn, _tilt) = (new(), new());
@@ -123,8 +165,8 @@ public sealed class InputMapper(IInputSink sink)
     /// <summary>The freecam was just switched on, at the normal field of view.</summary>
     public void FreshFreecam() { ReleaseAll(); _zoomed = _zoomShift = 0; }
 
-    static bool WantsRight(in ControlState s) =>
-        s.Flags.HasFlag(ControlFlags.Aim) && s.Flags.HasFlag(ControlFlags.HoldRight);
+    bool WantsRight(in ControlState s) =>
+        (_follow != null || s.Flags.HasFlag(ControlFlags.Aim)) && s.Flags.HasFlag(ControlFlags.HoldRight);
 
     void Axis(int dir, Key positive, Key negative)
     {

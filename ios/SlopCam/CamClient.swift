@@ -13,12 +13,14 @@ final class CamClient: @unchecked Sendable {
         var ping: @Sendable (Int) -> Void
         var clip: @Sendable (Data) -> Void
         var chunk: @Sendable (UInt32, Int64, Data) -> Void
+        /// Where the thing is that the PC keeps in the middle, many times a second.
+        var track: @Sendable (Box) -> Void
     }
     private enum Failure: Error { case unreachable, badRecord }
     enum Freecam: UInt8 { case leave = 0, enter, trust }
     private enum Message {
         static let settings: UInt8 = 1, alive: UInt8 = 2, calibrate: UInt8 = 3, record: UInt8 = 4, photo: UInt8 = 5
-        static let fetch: UInt8 = 6, got: UInt8 = 7, freecam: UInt8 = 8, useTcp: UInt8 = 9
+        static let fetch: UInt8 = 6, got: UInt8 = 7, freecam: UInt8 = 8, useTcp: UInt8 = 9, track: UInt8 = 10
     }
 
     private let pairing: Pairing, events: Events
@@ -53,6 +55,10 @@ final class CamClient: @unchecked Sendable {
     func record(_ on: Bool) { send(Message.record, Data([on ? 1 : 0])) }
     func photo() { send(Message.photo, Data()) }
     func freecam(_ how: Freecam) { send(Message.freecam, Data([how.rawValue])) }
+    /// Makes the PC look at the game's picture, so that it can start at once when something is picked.
+    func trackReady() { send(Message.track, Data([1])) }
+    func track(_ box: Box) { send(Message.track, Data([2]) + box.bytes) }
+    func trackStop() { send(Message.track, Data([0])) }
     func needKey() { lock.withLock { receiver }?.requestKey() }
     func got(_ id: UInt32) { var d = Data(); d.append(big: id); send(Message.got, d) }
     func fetch(_ id: UInt32, have: Int64) { var d = Data(); d.append(big: id); d.append(big: have); send(Message.fetch, d) }
@@ -115,7 +121,7 @@ final class CamClient: @unchecked Sendable {
 
     private func serve(_ c: NWConnection, host: String) async throws -> Link {
         let hello = Data(try await read(c, 5))
-        guard hello == Data("SLOP".utf8) + [2] else { return .outdated }
+        guard hello == Data("SLOP".utf8) + [3] else { return .outdated }
         let serverNonce = Data(try await read(c, SessionKeys.nonceSize)), serverPublic = Data(try await read(c, SessionKeys.publicKeySize))
         let nonce = Data((0..<SessionKeys.nonceSize).map { _ in UInt8.random(in: .min ... .max) }) // the system's secure generator
         let own = Ephemeral()
@@ -201,6 +207,7 @@ final class CamClient: @unchecked Sendable {
         udp.receiveMessage { [weak self] data, _, _, error in
             guard let self else { return }
             if let data, let m = cipher.open(data) {
+                if m.kind == UdpCipher.Kind.track, let box = Box(packet: m.content) { self.events.track(box) }
                 video.take(kind: m.kind, seq: m.seq, m.content, now: Double(DispatchTime.now().uptimeNanoseconds) / 1e6).forEach(self.events.frame)
             }
             if error == nil { self.listen(udp, cipher, video) }

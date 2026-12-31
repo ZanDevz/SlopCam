@@ -31,6 +31,8 @@ public sealed class FakePhone : IDisposable
     public string Status { get; private set; } = "";
     public List<string> ClipNews { get; } = [];
     public MemoryStream File { get; } = new();
+    /// <summary>Where the PC says that the thing it follows is; the first byte is 1 when it sees it.</summary>
+    public List<byte[]> Marks { get; } = [];
     public double? PingMs { get; private set; }
 
     double _reported;
@@ -105,6 +107,7 @@ public sealed class FakePhone : IDisposable
                     _highest = Math.Max(_highest, seq);
                 }
                 if (kind == UdpKind.Echo) { PingMs = NowMs - BinaryPrimitives.ReadUInt32BigEndian(c); continue; }
+                if (kind == UdpKind.Track) { lock (Marks) Marks.Add(c); continue; }
                 if (kind != UdpKind.Video) continue;
                 uint frame = BinaryPrimitives.ReadUInt32BigEndian(c);
                 int i = BinaryPrimitives.ReadUInt16BigEndian(c.AsSpan(4)), n = BinaryPrimitives.ReadUInt16BigEndian(c.AsSpan(6));

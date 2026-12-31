@@ -16,18 +16,34 @@ Pasang PC dan HP bersamaan kalau cara bicaranya berubah (lihat `docs/PROTOCOL.md
 
 | Mau mengubah | Buka |
 | --- | --- |
-| Gyro, miring, getaran, benturan, pelan, zoom | `android/app/src/main/java/com/rznteam/slopcam/MotionEngine.kt` |
+| Gyro, belok, miring, getaran, benturan, zoom | `android/app/src/main/java/com/rznteam/slopcam/MotionEngine.kt` |
 | Tampilan kamera di HP | `CameraScreen.kt`, `Controls.kt`, dan `ZoomControl.kt` di folder yang sama |
 | Pengaturan di HP | `SettingsSheet.kt` |
 | Tulisan di HP | `android/app/src/main/res/values-in/strings.xml` (Indonesia) dan `values/strings.xml` (Inggris) |
 | Penghubung antara tombol, sensor, dan PC | `CamViewModel.kt` |
 | Jendela program PC | `pc/SlopCam.App/MainWindow.xaml` |
 | Tombol dan mouse yang dikirim ke Roblox | `pc/SlopCam.Core/InputMapper.cs` |
+| Mengenali benda yang dilacak | `pc/SlopCam.Core/ObjectTracker.cs` |
+| Cara kamera mengejar benda itu | `pc/SlopCam.Core/FollowControl.cs`, dihubungkan oleh `ObjectFollower.cs` |
 | Gambar langsung ke HP | `pc/SlopCam.Core/VideoPipeline.cs` |
 | Rekaman dan foto | `pc/SlopCam.Core/ClipStudio.cs`, kemiringannya di `Tilt.cs` |
 | Aplikasi iPhone | `ios/SlopCam`, nama berkasnya sama dengan yang di Android |
 
 `MotionEngine.kt` dan `MotionEngine.swift` harus selalu sama hitungannya. Begitu juga `Tilt.kt`, `Tilt.swift`, dan `Tilt.cs`.
+
+## Mencoba tanpa Roblox
+
+`pc/TestBench` punya game contoh dan HP tiruan. Bangun sekali, lalu pilih:
+
+```powershell
+dotnet build pc/TestBench -c Release
+```
+
+| Perintah | Isinya |
+| --- | --- |
+| `TestBench --check laporan.txt` | Semua fitur dari awal sampai akhir. **Membuka jendela dan menggerakkan mouse sungguhan** |
+| `TestBench --track laporan.txt` | Melacak mobil di game contoh, sekitar 45 detik. **Juga menggerakkan mouse sungguhan** |
+| `TestBench --track-dry laporan.txt` | Simulasi pelacakan tanpa jendela dan tanpa mouse |
 
 ## Alat yang dipakai
 

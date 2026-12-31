@@ -57,6 +57,9 @@ sealed class Session : IDisposable
 
     // Outgoing
 
+    /// <summary>Where the thing is that the camera follows.</summary>
+    public void Tell(byte[] mark) { if (!_disposed && _phone != null) _video.Tell(mark); }
+
     public void Send(ServerMessage type, ReadOnlyMemory<byte> payload) => Enqueue(type, payload, default, false);
 
     /// <summary>A new stream begins; its first key frame starts it on the phone.</summary>

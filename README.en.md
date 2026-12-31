@@ -4,21 +4,24 @@
 
 [Bahasa Indonesia](README.md)
 
-| Before freecam | Video | Recording and zoom | Effects |
-| --- | --- | --- | --- |
-| ![](docs/images/freecam.png) | ![](docs/images/video.png) | ![](docs/images/recording.png) | ![](docs/images/effects.png) |
+| Before freecam | Video | Following an object | Recording and zoom | Effects |
+| --- | --- | --- | --- | --- |
+| ![](docs/images/freecam.png) | ![](docs/images/video.png) | ![](docs/images/tracking.png) | ![](docs/images/recording.png) | ![](docs/images/effects.png) |
 
 *The Android app. The picture inside comes from this project's own sample game. See also the [square](docs/images/square.png) and [horizontal](docs/images/horizontal.png) shapes and [photo mode](docs/images/photo.png).*
 
 - Real apps on the PC and the phone, no browser and no HTTPS
 - Use the gyro, or drag with a finger on phones without one
 - The controls unlock only once freecam is on, so your cursor and player never move by themselves
+- **Steer**: slide the control at the bottom left and the camera turns smoothly, without turning your body. While walking, the path curves
+- **Follow an object**: tap the follow button, then a car or player in the picture. The camera keeps it in the middle, and looks for it again when something covers it for a moment
+- **Slow walk**: only walking slows down; turning stays as quick as ever
 - **Follow tilt**: lean the phone and the picture leans on the phone, in videos and in photos. The Roblox window on the PC stays level, because most games' freecam has no key for it. **Level** brings it back to exactly 0°. The shakes (hand, walking, car, impact) work the same way
 - **Zooming with the PC mouse** shows on the phone too. For that the PC program reads the mouse wheel while a phone is connected: only the wheel, never the keyboard, and nothing is kept
 - Video shape: vertical, horizontal, square, or Auto, which follows the Roblox window on the PC
 - The app is upright, with a **Video** mode (gallery, joystick, record) and a **Photo** mode (shutter in the middle)
 - Smooth zoom from .5× to 5×: tap a lens, slide the zoom wheel or pinch
-- Shake effects: handheld, walking (follows your steps) and car (up and down), plus impact and dolly zoom
+- Shake effects: handheld (a slow drift), walking (rises and falls with every step, only on the move) and car (springs and road, leaning in bends), plus impact and dolly zoom
 - Recordings are made on the PC at full quality and then sent to the phone's gallery. Weak Wi-Fi neither blurs nor stops them
 - For modest and fast phones: **Auto** picks a quality your phone can play. Anything it cannot do is marked **Device Not Supported**
 
@@ -29,6 +32,8 @@
 | PC program | Tested on one Windows 11 PC |
 | Android app (10+) | Its connection and motion code has steered Roblox's own freecam in Roblox Studio: 55 fps, with the camera following the movement. By simulation it is now about 0.17 s behind, which keeps it smooth when the game's frame rate varies. It is most exact with Roblox's Maximum Frame Rate set to 60. On one physical phone (Android 16, 2.4 GHz Wi-Fi) the picture ran at about 52 fps without a crash. **Recordings and photos have not been confirmed to reach a physical phone's gallery yet.** |
 | iPhone app (iOS 16+) | The code is complete but has **never been built or run**, because that needs a Mac. See below. |
+
+Following objects has only been tested in this project's own sample game, where the car stays about 1° from the middle on average. Small things, or ones coloured like their surroundings, are lost more easily; drawing a box around them helps.
 
 AMD and Intel encoders and other people's games have not been tested. Please open an issue if something is wrong.
 

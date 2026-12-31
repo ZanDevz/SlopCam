@@ -300,6 +300,18 @@ public sealed class VideoPipeline(GameWindow game)
              + "-flush_packets 1 -f flv -flvflags no_duration_filesize pipe:1";
     }
 
+    /// <summary>
+    /// The filter that hands small pictures of the filmed part to the program itself, for following something in them, and
+    /// how they lie in the window. Null while there is nothing to film.
+    /// </summary>
+    public (string Filter, Picture Picture, (int W, int H) Window)? Small(int shortSide, int fps)
+    {
+        if (Size() is not { } size) return null;
+        var p = Picture.Of(size, _settings.Shape, shortSide, false, LiveRoom);
+        var target = _source == VideoSource.Screen ? "monitor_idx=0" : $"hwnd={(ulong)game.Handle}";
+        return ($"gfxcapture={target}:crop_left={p.CropX}:crop_right={p.CropX}:crop_top={p.CropY}:crop_bottom={p.CropY}:width={p.Width}:height={p.Height}:resize_mode=scale:scale_mode=bicubic:max_framerate={fps}:capture_cursor=0,hwdownload,format=bgra", p, size);
+    }
+
     /// <summary>The filter that films the chosen part of the game, ready for the encoder.</summary>
     public string Capture(Picture p, int fps)
     {

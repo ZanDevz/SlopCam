@@ -27,6 +27,12 @@ class CoreTest {
         repeat(5) { sender.seal(1, state.bytes()) }
         val packet = sender.seal(UdpCipher.CONTROL, state.bytes())
         assertEquals("534301068c541200000005ed4c4cc5a4a0c83d3039fca70e0c5da91ab74a1f6f52125ff01e0d4b2181b64214de6e733f1810d473734966d1231aa7d2b49cfe6d36ca030e9744", packet.hex())
+        val mark = "534305068c54120000000981951aeea3b88c9f52604815891de86485a2cc04ed7b053f5a96ea0a49176c1bf1".chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val m = UdpCipher(keys.udpDown, keys.sessionId).open(mark, mark.size)!!
+        assertEquals(UdpCipher.TRACK to 9L, m.kind to m.seq)
+        assertEquals(Box(0.25f, 0.625f, 0.1f, 0.2f, true), Box.parse(m.content))
+        assertEquals("3e8000003f2000003dcccccd3e4ccccd", Box(0.25f, 0.625f, 0.1f, 0.2f).bytes().hex())
+        assertNull(Box.parse(ByteArray(17))); assertNull(Box.parse(ByteArray(16)))
         val opened = UdpCipher(keys.udpUp, keys.sessionId).open(packet, packet.size)!!
         assertEquals(5L, opened.seq); assertArrayEquals(state.bytes(), opened.content)
         for (i in packet.indices) assertNull(UdpCipher(keys.udpUp, keys.sessionId).open(packet.clone().also { it[i] = (it[i].toInt() xor 0x40).toByte() }, packet.size))
@@ -336,8 +342,8 @@ class CoreTest {
             val m = MotionEngine().apply { shake = kind; shakeAmount = 0.5f }
             val path = List(2400) { m.step(1 / 120.0, forward) }
             val pixels = (path.maxOf { it.pose.y } - path.minOf { it.pose.y }) * 1920
-            assertTrue("$kind moves a 1920 high picture by $pixels", pixels in 25f..100f)
-            assertTrue("$kind drifts", abs(path.map { it.pose.y }.average()) < 0.003)
+            assertTrue("$kind moves a 1920 high picture by $pixels", pixels in (if (kind == Shake.CAR && forward == 0f) 4f else 25f)..100f) // a car that stands only hums
+            assertTrue("$kind drifts", abs(List(24000) { m.step(1 / 120.0, forward).pose.y }.average()) < 0.002)
             assertTrue("no edge shows", path.all { abs(it.pose.x) <= it.pose.room && abs(it.pose.y) <= it.pose.room && it.pose.room < 0.06f })
             assertTrue("the game is left alone", path.all { it.yaw == 0f && it.pitch == 0f && !it.aiming } || path.drop(120).none { it.aiming })
             m.shake = Shake.OFF
@@ -349,22 +355,80 @@ class CoreTest {
         assertEquals(0f, m.settle(3.0).pose.y, 1e-4f)
     }
 
-    @Test fun carAndWalkingShakeUpAndDown() {
-        fun span(kind: Shake, move: Float): Pair<Float, Float> {
-            val m = MotionEngine().apply { shake = kind; shakeAmount = 0.5f }
-            val path = List(3600) { m.step(1 / 120.0, move).pose }.drop(120)
-            return path.maxOf { it.x } - path.minOf { it.x } to path.maxOf { it.y } - path.minOf { it.y }
-        }
-        val (side, up) = span(Shake.CAR, 0f)
-        assertTrue("the car shakes mostly up and down: $side, $up", up > side * 2)
-        assertTrue("steps are stronger when walking", span(Shake.WALK, 1f).second > span(Shake.WALK, 0f).second * 1.3f)
+    private fun span(kind: Shake, move: Float, of: (Pose) -> Float): Float {
+        val m = MotionEngine().apply { shake = kind; shakeAmount = 0.5f }
+        val path = List(3600) { of(m.step(1 / 120.0, move).pose) }.drop(240)
+        return path.max() - path.min()
     }
 
-    @Test fun slowIsCalmerButArrivesAtTheSamePlace() {
-        fun pan(slow: Boolean) = engine().apply { this.slow = slow }.let { m -> m.drag(30f, 0f); m.release(0f, 0f); List(1200) { m.step(1 / 120.0, 0f).yaw } }
-        val calm = pan(true); val usual = pan(false)
-        assertTrue("half way later: ${calm.indexOfFirst { it > 15 }} against ${usual.indexOfFirst { it > 15 }}", calm.indexOfFirst { it > 15 } > 15 + usual.indexOfFirst { it > 15 })
-        assertEquals(30f, calm.last(), 0.1f)
+    @Test fun walkingAndDrivingOnlyShakeOnTheMove() {
+        for (kind in listOf(Shake.WALK, Shake.CAR)) {
+            val moving = span(kind, 1f) { it.y }; val still = span(kind, 0f) { it.y }
+            assertTrue("$kind: $moving on the move, $still standing", moving > still * 1.8f)
+            assertTrue("mostly up and down", moving > span(kind, 1f) { it.x } * 1.2f)
+        }
+        assertTrue("slow steps are smaller", span(Shake.WALK, 0.35f) { it.y } < span(Shake.WALK, 1f) { it.y } * 0.85f)
+        // A walker takes about two steps a second, and none while standing.
+        fun steps(move: Float): Int {
+            val m = MotionEngine().apply { shake = Shake.WALK }
+            m.step(1.0, move); val path = List(1200) { m.step(1 / 120.0, move).pose.y }.windowed(20) { it.average() }
+            return path.windowed(3).count { (a, b, c) -> b < a && b <= c }
+        }
+        assertTrue("${steps(1f)} steps in ten seconds", steps(1f) in 17..24)
+    }
+
+    @Test fun aCarLeansOutwardsInABendAndDipsWhenItBrakes() {
+        val m = MotionEngine().apply { shake = Shake.CAR; steer = 1f }
+        repeat(360) { m.step(1 / 120.0, 1f) }
+        val right = List(240) { m.step(1 / 120.0, 1f).pose.angle }.average()
+        m.steer = -1f; repeat(360) { m.step(1 / 120.0, 1f) }
+        val left = List(240) { m.step(1 / 120.0, 1f).pose.angle }.average()
+        assertTrue("right bend $right, left bend $left", right < -1.5 && left > 1.5)
+    }
+
+    @Test fun shakesHaveNoJerks() {
+        for (kind in Shake.entries.drop(1)) {
+            val m = MotionEngine().apply { shake = kind }
+            val path = List(3600) { m.step(1 / 60.0, if (it % 600 < 300) 1f else 0f).pose }
+            val jump = path.zipWithNext { a, b -> maxOf(abs(b.x - a.x), abs(b.y - a.y)) * 1920 }.max()
+            assertTrue("$kind jumps $jump of 1920 pixels in one picture", jump < 8f)
+        }
+    }
+
+    @Test fun steeringIsASmoothBend() {
+        val m = engine()
+        assertFalse(engine().apply { gyroOn = false }.let { it.settle(1.0); it.step(0.01, 0f) }.aiming)
+        m.steer = 1f
+        val speeds = List(120) { m.step(1 / 120.0, 0f).yaw }.zipWithNext { a, b -> (b - a) * 120 }
+        assertTrue("starts softly: ${speeds[1]}", speeds[1] < 12f)
+        assertEquals("then turns right steadily", 95f, speeds.last(), 2f)
+        m.steer = 0f
+        val rest = List(240) { m.step(1 / 120.0, 0f) }
+        assertEquals("and stops", rest[200].yaw, rest.last().yaw, 0.001f)
+        assertTrue("without a jolt", rest[1].yaw - rest[0].yaw > 0.5f)
+        fun turned(push: Float) = engine().apply { steer = push }.settle(2.0).yaw
+        assertTrue("a small push is a wide bend: ${turned(0.25f)}", turned(0.25f) in 15f..35f)
+        assertEquals("left is left", -turned(0.6f), turned(-0.6f), 0.01f)
+        assertTrue("works without a gyro", MotionEngine().apply { steer = 1f }.settle(1.0).aiming)
+    }
+
+    @Test fun whileThePcFollowsThePhoneDoesNotTurnTheCamera() {
+        val up = doubleArrayOf(0.0, 1.0, 0.0)
+        val m = engine().apply { turn(doubleArrayOf(0.0, -1.0, 0.0), up) }
+        val before = m.settle()
+        m.follow(); m.steer = 1f
+        m.turn(doubleArrayOf(0.0, -1.0, 0.0), up); m.drag(30f, 10f); m.release(50f, 0f); m.center()
+        val during = m.settle(1.0)
+        assertEquals(before.yaw, during.yaw, 0.01f); assertEquals(before.pitch, during.pitch, 0.01f)
+        assertTrue("the mouse button stays down", during.aiming)
+        m.steer = 0f
+        m.land(120f, 15f)
+        val after = m.step(1 / 120.0, 0f)
+        assertEquals("told as a new start, or the PC would turn the camera", during.landings + 1, after.landings)
+        assertEquals(120f, after.yaw, 0.1f); assertEquals(15f, after.pitch, 0.1f)
+        m.turn(doubleArrayOf(0.0, -1.0, 0.0), up)
+        val end = m.settle(1.0)
+        assertEquals("from there the phone goes on", 210f, end.yaw, 0.5f); assertEquals(15f, end.pitch, 0.5f)
     }
 
     @Test fun aPhoneLyingStillDoesNotCreep() {
@@ -540,17 +604,17 @@ class CoreTest {
             m.onGravity((-sin(a) * cos(b) * 9.81).toFloat(), (cos(a) * cos(b) * 9.81).toFloat(), (sin(b) * 9.81).toFloat())
             return m.settle(1.0).pose.angle
         }
-        assertEquals("a slightly crooked hand is level", 0f, lean(2.0), 0.01f)
-        assertEquals("clockwise is positive", 18f, lean(20.0), 0.1f)
-        assertEquals(-18f, lean(-20.0), 0.1f)
-        assertEquals("tipping it back changes nothing", 18f, lean(20.0, 30.0), 0.1f)
+        assertEquals("a slightly crooked hand is as good as level", 0f, lean(1.5), 0.4f)
+        assertEquals("clockwise is positive", 20f, lean(20.0), 0.1f)
+        assertEquals(-20f, lean(-20.0), 0.1f)
+        assertEquals("tipping it back changes nothing", 20f, lean(20.0, 30.0), 0.1f)
         assertEquals("on its side is another way of holding it", 0f, lean(90.0), 0.1f)
         assertEquals(0f, lean(30.0, 80.0), 0.1f) // straight up there is no sideways
         val m = MotionEngine()
-        assertEquals("no jump on the way over", 48f, lean(50.0, 0.0, m), 0.1f)
+        assertEquals("no jump on the way over", 50f, lean(50.0, 0.0, m), 0.1f)
         assertEquals("a quick tilt far to the side still counts", 60f, lean(84.0, 0.0, m), 0.1f)
         lean(84.0, 0.0, m)
-        assertEquals("resting on its side it does not", -4f, lean(84.0, 0.0, m), 0.1f)
+        assertEquals("resting on its side it does not", -5f, lean(84.0, 0.0, m), 0.7f)
         assertEquals(0f, MotionEngine().apply { followRoll = false }.let { lean(25.0, 0.0, it) }, 0.01f)
     }
 
@@ -559,16 +623,40 @@ class CoreTest {
         for (follow in listOf(true, false)) {
             val m = MotionEngine().apply { followRoll = follow }
             m.leaned(12.0)
-            val own = if (follow) 10f else 0f
+            val own = if (follow) 12f else 0f
             assertEquals(own, m.settle(1.0).pose.angle, 0.1f)
             m.rollHeld = -1; m.settle(1.0); m.rollHeld = 0
             assertEquals("works with and without following the phone", own - 45, m.settle(1.0).pose.angle, 1f)
+            val before = m.step(1 / 120.0, 0f).pose.angle
             m.level()
+            assertEquals("swings back instead of jumping", before, m.step(1 / 120.0, 0f).pose.angle, 3f)
             assertEquals("level is level, though the phone still leans", 0f, m.settle(1.0).pose.angle, 0.1f)
-            m.leaned(22.0); assertEquals("from there it follows again", own, m.settle(1.0).pose.angle, 0.1f)
+            m.leaned(24.0); assertEquals("from there it follows again", own, m.settle(1.0).pose.angle, 0.1f)
             m.leaned(0.0); m.settle(1.0); m.leaned(12.0)
             assertEquals("once the phone was upright, all is as before", own, m.settle(1.0).pose.angle, 0.1f)
         }
+    }
+
+    @Test fun rockingTheHandDoesNotPumpThePicture() {
+        val m = MotionEngine().apply { shown = 9f / 16; filmed = 9f / 16 * 1.35f }
+        val zoom = List(1200) { i ->
+            val a = Math.toRadians(12 * sin(i / 120.0 * 2 * PI * 0.5))
+            m.onGravity((-9.81 * sin(a)).toFloat(), (9.81 * cos(a)).toFloat(), 0f)
+            m.step(1 / 120.0, 0f).pose.enlarge(9.0 / 16, 1.0, 9.0 / 16 * 1.35, 1.0)
+        }.drop(240)
+        assertTrue("between ${zoom.min()} and ${zoom.max()}", zoom.max() - zoom.min() < 0.04)
+        m.onGravity(0f, 9.81f, 0f)
+        m.settle(12.0).pose.let { assertEquals("level for a while, it goes back", 0f, abs(it.angle) + it.room, 0.001f) }
+    }
+
+    @Test fun aFingerFindsThePointItTouches() {
+        for (filmed in listOf(0.76f, 0.5625f, 0.4f)) for (p in listOf(Pose(), Pose(20f, 0.01f, -0.02f, 0.02f), Pose(-170f, 0f, 0f, 0.05f)))
+            for ((x, y) in listOf(0.5f to 0.5f, 0.2f to 0.7f, 0.9f to 0.1f)) {
+                val (sx, sy) = p.onScreen(x, y, 0.5625f, filmed); val (bx, by) = p.inPicture(sx, sy, 0.5625f, filmed)
+                assertEquals(x, bx, 1e-4f); assertEquals(y, by, 1e-4f)
+            }
+        val (x, y) = Pose(90f).onScreen(0.5f, 0f, 1f, 1f)
+        assertEquals("a camera leaned to the right sees the top on the left", -0.5f, x, 1e-4f); assertEquals(0f, y, 1e-4f)
     }
 
     @Test fun aLeaningPictureAlwaysFillsItsFrame() {

@@ -37,10 +37,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
@@ -63,6 +67,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -158,6 +163,81 @@ fun Joystick(label: String, modifier: Modifier = Modifier, size: Dp = 112.dp, on
     }.clip(CircleShape).background(Look.Glass).background(Color.White.copy(alpha = 0.10f)).border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape), contentAlignment = Alignment.Center) {
         Box(Modifier.offset { IntOffset(knob.value.x.roundToInt(), knob.value.y.roundToInt()) }
             .size(size * 0.4f).clip(CircleShape).background(Color.White.copy(alpha = 0.92f)))
+    }
+}
+
+/** A steering wheel laid flat: the further from the middle, the tighter the bend. Springs back to straight ahead. */
+@Composable
+fun Steer(label: String, modifier: Modifier = Modifier, width: Dp = 164.dp, onSteer: (Float) -> Unit) {
+    val knob = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val steer by rememberUpdatedState(onSteer)
+    Box(modifier.size(width, 52.dp).semantics { contentDescription = label }.pointerInput(Unit) {
+        val reach = (size.width - size.height) / 2f
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            fun turn(x: Float) { val v = ((x - size.width / 2f) / reach).coerceIn(-1f, 1f); scope.launch { knob.snapTo(v * reach) }; steer(v) }
+            down.consume(); turn(down.position.x)
+            try {
+                while (true) {
+                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    change.consume()
+                    if (!change.pressed) break
+                    turn(change.position.x)
+                }
+            } finally {
+                steer(0f)
+                scope.launch { knob.animateTo(0f, spring(0.8f, 700f)) }
+            }
+        }
+    }.clip(CircleShape).background(Look.Glass).border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape), contentAlignment = Alignment.Center) {
+        Box(Modifier.align(Alignment.CenterStart).padding(start = 12.dp)) { Icon(R.drawable.ic_turn_left, 22.dp, Color.White.copy(alpha = 0.8f)) }
+        Box(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)) { Icon(R.drawable.ic_turn_right, 22.dp, Color.White.copy(alpha = 0.8f)) }
+        Box(Modifier.offset { IntOffset(knob.value.roundToInt(), 0) }.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.92f)))
+    }
+}
+
+/** Waits for a tap on something, or for a box drawn around it. Answers from the middle, in heights of the picture. */
+@Composable
+fun Picker(label: String, modifier: Modifier, onPick: (x: Float, y: Float, w: Float, h: Float) -> Unit) {
+    var drawn by remember { mutableStateOf<Pair<Offset, Offset>?>(null) }
+    val pick by rememberUpdatedState(onPick)
+    val haptics = LocalHapticFeedback.current
+    Canvas(modifier.semantics { contentDescription = label }.pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown().also { it.consume() }
+            var end = down.position; var done = false
+            while (true) {
+                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                change.consume(); end = change.position
+                if ((end - down.position).getDistance() > viewConfiguration.touchSlop) drawn = down.position to end
+                if (!change.pressed) { done = true; break }
+            }
+            val box = drawn; drawn = null
+            if (!done) return@awaitEachGesture
+            val h = size.height.toFloat(); val middle = if (box == null) down.position else (box.first + box.second) / 2f
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            pick((middle.x - size.width / 2f) / h, (middle.y - h / 2) / h, if (box == null) 0f else abs(end.x - down.position.x) / h, if (box == null) 0f else abs(end.y - down.position.y) / h)
+        }
+    }) {
+        drawRect(Color.Black.copy(alpha = 0.25f))
+        val (a, b) = drawn ?: return@Canvas
+        drawRect(Look.Amber, Offset(minOf(a.x, b.x), minOf(a.y, b.y)), Size(abs(b.x - a.x), abs(b.y - a.y)), style = Stroke(2.dp.toPx()))
+    }
+}
+
+/** Four corners around what the camera follows, like the focus frame of a camera. White while it is out of sight. */
+@Composable
+fun TrackMark(modifier: Modifier, mark: () -> Mark?) = Canvas(modifier.clipToBounds()) {
+    val m = mark() ?: return@Canvas
+    val c = Offset(size.width / 2 + m.x * size.height, size.height / 2 + m.y * size.height)
+    val half = Offset((m.w * size.height / 2).coerceAtLeast(16.dp.toPx()), (m.h * size.height / 2).coerceAtLeast(16.dp.toPx()))
+    val arm = minOf(half.x, half.y, 18.dp.toPx())
+    val colour = if (m.searching) Color.White.copy(alpha = 0.6f) else Look.Amber
+    for (sx in listOf(-1f, 1f)) for (sy in listOf(-1f, 1f)) {
+        val corner = c + Offset(half.x * sx, half.y * sy)
+        drawLine(colour, corner, corner - Offset(arm * sx, 0f), 2.5.dp.toPx(), StrokeCap.Round)
+        drawLine(colour, corner, corner - Offset(0f, arm * sy), 2.5.dp.toPx(), StrokeCap.Round)
     }
 }
 

@@ -14,6 +14,25 @@ struct Pose: Equatable {
         return max(1, (shown.width * c + shown.height * s) / (all.width - edge), (shown.height * c + shown.width * s) / (all.height - edge))
     }
 
+    /// Width and height of all that is filmed, in heights of the shown picture, given both shapes (width by height).
+    static func all(shown: CGFloat, filmed: CGFloat) -> CGSize {
+        filmed > shown ? CGSize(width: filmed, height: 1) : CGSize(width: shown, height: shown / filmed)
+    }
+
+    /// Where a point of the filmed picture, from 0 to 1, shows on the screen: from the middle, in heights of the shown picture.
+    func onScreen(_ p: CGPoint, shown: CGFloat, filmed: CGFloat) -> CGPoint {
+        let all = Self.all(shown: shown, filmed: filmed), s = enlarge(shown: CGSize(width: shown, height: 1), all: all), a = CGFloat(angle) * .pi / 180
+        let px = (p.x - 0.5) * all.width - CGFloat(x), py = (p.y - 0.5) * all.height - CGFloat(y)
+        return CGPoint(x: s * (px * cos(a) + py * sin(a)), y: s * (py * cos(a) - px * sin(a)))
+    }
+
+    /// The other way round: which point of the filmed picture lies under the finger.
+    func inPicture(_ p: CGPoint, shown: CGFloat, filmed: CGFloat) -> CGPoint {
+        let all = Self.all(shown: shown, filmed: filmed), s = enlarge(shown: CGSize(width: shown, height: 1), all: all), a = CGFloat(angle) * .pi / 180
+        let px = (p.x * cos(a) - p.y * sin(a)) / s + CGFloat(x), py = (p.x * sin(a) + p.y * cos(a)) / s + CGFloat(y)
+        return CGPoint(x: px / all.width + 0.5, y: py / all.height + 0.5)
+    }
+
     /// For a layer that shows everything that was filmed and turns about its middle.
     func transform(shown: CGSize, all: CGSize) -> CGAffineTransform {
         guard shown.width > 0, shown.height > 0, all.width > 0, all.height > 0 else { return .identity }
@@ -32,5 +51,7 @@ final class PoseBox: @unchecked Sendable {
     /// Where the camera was when the phone last steered.
     var last: (yaw: Float, pitch: Float) { lock.withLock { (yaw, pitch) } }
     func set(_ o: MotionEngine.Output) { lock.withLock { pose = o.pose; yaw = o.yaw; pitch = o.pitch } }
+    /// The PC stopped following something and left the camera here.
+    func landed(yaw y: Float, pitch p: Float) { lock.withLock { yaw = y; pitch = p } }
     func level() { lock.withLock { pose = Pose() } }
 }

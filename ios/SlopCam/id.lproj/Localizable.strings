@@ -25,7 +25,14 @@
 "shake_car" = "Mobil";
 "hit" = "Benturan";
 "dolly" = "Dolly zoom";
-"slow" = "Pelan";
+"slow" = "Jalan pelan";
+"steer" = "Belokkan kamera ke kiri atau kanan";
+"track" = "Lacak benda";
+"track_stop" = "Berhenti melacak";
+"track_pick" = "Gambar: ketuk benda untuk dilacak";
+"msg_track_pick" = "Ketuk benda yang mau diikuti kamera, atau gambar kotak di sekelilingnya";
+"msg_track_searching" = "Mencari bendanya…";
+"note_track_lost" = "Bendanya hilang dari gambar. Pilih lagi kalau sudah terlihat.";
 "roll_left" = "Miring kiri";
 "roll_right" = "Miring kanan";
 "freecam" = "Freecam";

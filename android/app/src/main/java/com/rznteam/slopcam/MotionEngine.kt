@@ -28,12 +28,15 @@ class MotionEngine {
     @Volatile var shake = Shake.OFF
     @Volatile var shakeAmount = 0.5f
     @Volatile var gyroOn = false
-    /** Everything glides: for calm shots. */
-    @Volatile var slow = false
     @Volatile var dolly = false
     @Volatile var followRoll = true
     /** The tilt buttons: 1 clockwise, -1 the other way. They add to the phone's own tilt. */
     @Volatile var rollHeld = 0
+    /** The steering control: 1 turns right as fast as it goes, -1 left. */
+    @Volatile var steer = 0f
+    /** Width by height of the picture as it is shown, and of all that is filmed. */
+    @Volatile var shown = 9f / 16
+    @Volatile var filmed = 9f / 16
 
     // Raw targets in degrees: positive yaw looks right, positive pitch looks up. Yaw counts from where the freecam was switched
     // on, pitch from the horizon. Pitch may go past straight up: the phone did, and the camera waits there until it comes back.
@@ -73,7 +76,15 @@ class MotionEngine {
     private var quarter = 0.0 // how the phone is held: 0 upright, 90 on its side
     private var turnedSince = -1.0 // since when it has been held another way
     private var holdKnown = false
-    private var rollExtra = 0.0
+    private var rollExtra = 0.0 // what the buttons added
+    private var rollSpeed = 0.0
+    private var rollEase = 0.0 // what "level" still has to take away
+    private var closeness = 1.0
+
+    private var steerGoal = 0.0 // two filters in a row, so that even the start of a bend is round
+    private var steerSpeed = 0.0 // degrees per second
+    private var following = false
+    private var landings = 0
 
     private var time = 0.0
     private var shakeLevel = 0.0
@@ -91,9 +102,15 @@ class MotionEngine {
     private var zoomShift = 0.0 // what the wheel of the PC's own mouse added
     private var walking = 0.0
     private var stepPhase = 0.0
+    private var turning = 0.0 // degrees per second, smoothed: leans the car in a bend
+    private var body = 0.0 // how far the car's springs are pushed in, and how fast that changes
+    private var bodySpeed = 0.0
 
-    /** [yaw], [pitch] and [zoom] steer the game; [pose] is done to the picture. */
-    data class Output(val yaw: Float, val pitch: Float, val zoom: Float, val aiming: Boolean, val pose: Pose)
+    /**
+     * [yaw], [pitch] and [zoom] steer the game; [pose] is done to the picture. [landings] goes up whenever yaw and pitch
+     * start to count from somewhere else, which must not turn the camera.
+     */
+    data class Output(val yaw: Float, val pitch: Float, val zoom: Float, val aiming: Boolean, val pose: Pose, val landings: Int = 0)
 
     /**
      * Angular velocity in rad/s and the direction of "up", both in the phone's own axes.
@@ -110,7 +127,7 @@ class MotionEngine {
         gravitySinceGyro = 0
         follow(wx, wy, wz, gx, gy, gz, dt)
         if (!pose(up[0], up[1], up[2])) return
-        if (!gyroOn) { nodKnown = false; anchored = false; return }
+        if (!gyroOn || following) { nodKnown = false; anchored = false; return }
         if (dt <= 0 || dt > 0.1) { nodKnown = false; return }
         // A phone lying still still reports a little turning. Learn it, or the view creeps away.
         val off = sqrt((wx - drift[0]).pow(2) + (wy - drift[1]).pow(2) + (wz - drift[2]).pow(2))
@@ -229,8 +246,9 @@ class MotionEngine {
         if (abs(ux) < 0.45) { upright = rise((uy / side - 0.4) / 0.38); tiltable = rise((uy / side - 0.18) / 0.2) }
         val off = atan2(-ux, sqrt(uy * uy + uz * uz * (1 - upright))) * 180 / PI
         // Nobody holds a phone perfectly level, least of all in the lap; the first few degrees do not count.
-        val slack = SLACK + 14 * (1 - upright)
-        leanTarget = (off - off.coerceIn(-slack, slack)).coerceIn(-MAX_LEAN, MAX_LEAN) * tiltable
+        // They fade in instead of being cut off, so that beyond them the camera leans exactly as far as the phone.
+        val slack = SLACK + 10 * (1 - upright)
+        leanTarget = (off * rise((abs(off) - slack) / (3 * slack))).coerceIn(-MAX_LEAN, MAX_LEAN) * tiltable
         // "Level" holds until the phone itself is level again.
         leanOff = if (leanOff > 0) leanOff.coerceAtMost(max(leanTarget, 0.0)) else leanOff.coerceAtLeast(min(leanTarget, 0.0))
         nodNow = atan2(-uz, along(ux, uy))
@@ -240,9 +258,9 @@ class MotionEngine {
     /** The freecam was just switched on, at its normal view. From where it looks now, the camera swings to where the phone points. */
     @Synchronized
     fun reset() {
-        rollExtra = 0.0; leanOff = 0.0
+        rollExtra = 0.0; rollSpeed = 0.0; rollEase = 0.0; leanOff = 0.0; steerSpeed = 0.0; steerGoal = 0.0
         yaw = 0.0; pitch = START_PITCH; smoothYaw.set(0.0); smoothPitch.set(START_SEEN)
-        oddFor = 0.0
+        oddFor = 0.0; following = false; turning = 0.0; closeness = 1.0
         glideYaw = 0.0; glidePitch = 0.0; easeYaw = 0.0; easePitch = 0.0
         zoomTarget = 0.0; zoomNow = 0.0; zoomSpeed = 0.0
         hitAge = 10.0
@@ -262,12 +280,39 @@ class MotionEngine {
     /** The phone is held calmly but points far up or down, perhaps by somebody lying in bed, who needs to know about "center". */
     @Synchronized fun heldOddly() = oddFor > 4
 
-    /** Level, however the phone leans at the moment. */
-    @Synchronized fun level() { rollExtra = 0.0; leanOff = leanTarget }
+    /** Level, however the phone leans at the moment. Swings there instead of jumping. */
+    @Synchronized
+    fun level() {
+        rollEase += rollExtra + lean
+        rollExtra = 0.0; rollSpeed = 0.0; lean = 0.0
+        leanOff = if (followRoll) leanTarget else 0.0
+    }
+
+    /** The PC keeps something in the middle of the picture. Until it stops, neither phone nor finger turns the camera. */
+    @Synchronized
+    fun follow() {
+        if (following) return
+        following = true
+        glideYaw = 0.0; glidePitch = 0.0; dragging = false
+    }
+
+    val isFollowing get() = synchronized(this) { following }
+
+    /** The PC let go of it. The camera now looks here, counted like [Output]; the way the phone is held now goes with that. */
+    @Synchronized
+    fun land(yawNow: Float, pitchNow: Float) {
+        if (!following) return
+        following = false
+        yaw = yawNow.toDouble(); smoothYaw.set(yaw); easeYaw = 0.0
+        pitch = raw(pitchNow + START_SEEN); smoothPitch.set(seen(pitch)); easePitch = 0.0
+        steerSpeed = 0.0; steerGoal = 0.0; anchored = false
+        landings++
+    }
 
     /** A finger moved the picture by this many degrees. */
     @Synchronized
     fun drag(yawDegrees: Float, pitchDegrees: Float) {
+        if (following) return
         dragging = true
         glideYaw = 0.0; glidePitch = 0.0
         yaw += yawDegrees; push(pitchDegrees.toDouble())
@@ -278,6 +323,7 @@ class MotionEngine {
     @Synchronized
     fun release(yawSpeed: Float, pitchSpeed: Float) {
         dragging = false
+        if (following) return
         glideYaw = yawSpeed.toDouble().coerceIn(-MAX_GLIDE, MAX_GLIDE)
         glidePitch = pitchSpeed.toDouble().coerceIn(-MAX_GLIDE, MAX_GLIDE)
     }
@@ -285,6 +331,7 @@ class MotionEngine {
     /** Pans back to where the camera looked at the start. The way the phone is held now counts as looking there. */
     @Synchronized
     fun center() {
+        if (following) return
         easeYaw += yaw; smoothYaw.shift(-yaw); yaw = 0.0
         jumpTo(START_PITCH, QUICK); anchored = false
         glideYaw = 0.0; glidePitch = 0.0
@@ -323,37 +370,53 @@ class MotionEngine {
         val ease = exp(-dt / easeTau)
         easeYaw *= ease; easePitch *= ease
 
-        lean += ((if (followRoll) leanTarget - leanOff else 0.0) - lean) * (1 - exp(-dt / if (slow) 0.3 else 0.04))
-        rollExtra = (rollExtra + rollHeld * ROLL_PER_SECOND * (if (slow) 0.4 else 1.0) * dt).coerceIn(-180.0, 180.0)
+        // Like a steering wheel: a small push is a gentle curve, and the turn starts and ends softly.
+        val push = steer.toDouble().coerceIn(-1.0, 1.0)
+        val turn = if (following) 0.0 else push * (0.35 + 0.65 * abs(push)) * STEER_PER_SECOND / sqrt(max(1.0, 2.0.pow(zoomNow + zoomShift)))
+        val soft = 1 - exp(-dt / 0.08)
+        steerGoal += (turn - steerGoal) * soft
+        steerSpeed += (steerGoal - steerSpeed) * soft
+        if (turn == 0.0 && abs(steerSpeed) + abs(steerGoal) < 0.05) { steerSpeed = 0.0; steerGoal = 0.0 }
+        if (!following) yaw += steerSpeed * dt
 
-        val busy = dragging || abs(glideYaw) + abs(glidePitch) > 0.5 || abs(easeYaw) + abs(easePitch) > 0.05
+        lean += ((if (followRoll) leanTarget - leanOff else 0.0) - lean) * (1 - exp(-dt / 0.05))
+        rollSpeed += (rollHeld * ROLL_PER_SECOND - rollSpeed) * (1 - exp(-dt / 0.13))
+        rollExtra = (rollExtra + rollSpeed * dt).coerceIn(-180.0, 180.0)
+        if (rollHeld == 0 && abs(rollExtra) < 2.5) rollExtra *= exp(-dt / 0.2) // let go nearly level means level
+        rollEase *= exp(-dt / 0.16)
+
+        val busy = dragging || steerSpeed != 0.0 || abs(glideYaw) + abs(glidePitch) > 0.5 || abs(easeYaw) + abs(easePitch) > 0.05
         quietFor = if (busy) 0.0 else quietFor + dt
 
         // Smooth while the hand is nearly still, direct as soon as it really moves.
         turnSpeed *= exp(-dt / 0.25)
-        val calm = if (slow) max(stabilizer, 0.6f) else stabilizer
-        val tau = 0.9 * calm * calm / (1 + turnSpeed / if (slow) 90 else 20)
+        val tau = 0.9 * stabilizer * stabilizer / (1 + turnSpeed / 20)
         val y = smoothYaw.step(yaw, tau, dt) + easeYaw
         val p = smoothPitch.step(seen(pitch), tau, dt) + easePitch - START_SEEN
         oddFor = if (gyroOn && abs(pitch) > 50 && turnSpeed < 15) oddFor + dt else if (turnSpeed > 40) 0.0 else oddFor
+        if (dt > 0) turning += (((y - lastYaw) / dt).coerceIn(-200.0, 200.0) - turning) * (1 - exp(-dt / 0.2))
         lastYaw = y; lastPitch = p
 
         if (shake != Shake.OFF) shakeKind = shake
         shakeLevel += ((if (shake == Shake.OFF) 0.0 else shakeAmount * 2.0) - shakeLevel) * (1 - exp(-dt / 0.25))
-        walking += (hypot(moveForward, moveSide).coerceAtMost(1f) - walking) * (1 - exp(-dt / 0.2))
-        stepPhase += dt * (1.5 + 0.45 * walking) // steps per second
+        val pace = hypot(moveForward, moveSide).coerceAtMost(1f).toDouble()
+        val surge = pace - walking // speeding up or braking
+        walking += surge * (1 - exp(-dt / 0.25))
+        if (walking > 0.03) stepPhase += dt * (1.15 + 0.8 * walking) // steps per second
+        drive(dt, surge)
         val (sx, sy, sr) = shakeAt(time)
         hitAge += dt
         val hit = if (hitAge < 2) exp(-hitAge / 0.28) else 0.0
-        val need = 0.021 * shakeLevel + HIT * hit
+        val need = SHAKE_ROOM * shakeLevel + HIT * hit
         room += (need - room) * (1 - exp(-dt / if (need > room) 0.02 else 0.3))
         if (room < 0.0002) room = 0.0
+        val angle = lean + rollExtra + rollEase + sr * shakeLevel + 4 * hit * sin(hitAge * 39)
 
         if (dolly) zoomTarget -= moveForward * DOLLY_PER_SECOND * dt
         // The wheel may go further than the phone does; that alone must not pull the zoom back.
         if (dolly) zoomTarget = zoomTarget.coerceIn(min(zoomNow, doublings(MIN_ZOOM) - zoomShift), max(zoomNow, doublings(MAX_ZOOM) - zoomShift))
         // A critically damped spring: starts gently, never overshoots, and can be redirected at any moment.
-        val gap = zoomNow - zoomTarget; val spring = if (slow) ZOOM_SPRING / 3 else ZOOM_SPRING
+        val gap = zoomNow - zoomTarget; val spring = ZOOM_SPRING
         val k = zoomSpeed + spring * gap; val decay = exp(-spring * dt)
         zoomNow = zoomTarget + (gap + k * dt) * decay
         zoomSpeed = (zoomSpeed - spring * k * dt) * decay
@@ -363,44 +426,78 @@ class MotionEngine {
             yaw = y.toFloat(),
             pitch = p.toFloat(),
             zoom = zoomNow.toFloat(),
-            aiming = gyroOn || quietFor < 0.3 + 4 * tau,
+            aiming = gyroOn || following || quietFor < 0.3 + 4 * tau,
             pose = Pose(
-                angle = (lean + rollExtra + sr * shakeLevel + 4 * hit * sin(hitAge * 39)).toFloat(),
+                angle = angle.toFloat(),
                 x = (sx * shakeLevel + HIT * hit * sin(hitAge * 47)).coerceIn(-room, room).toFloat(),
                 y = (sy * shakeLevel + HIT * hit * sin(hitAge * 61)).coerceIn(-room, room).toFloat(),
-                room = room.toFloat(),
+                room = steadyRoom(angle, dt).toFloat(),
             ),
+            landings = landings,
         )
     }
 
     /**
-     * Layered sines whose periods never line up, so the movement does not visibly repeat. Right, down (in heights of the
-     * picture) and lean (degrees) at normal strength.
+     * A leaned picture has to come closer to fill its corners. If that went back at once, the view would pump in and out with
+     * every rocking of the hand; so it comes closer at once and goes back slowly. Told to the PC as room, which does the same.
      */
+    private fun steadyRoom(angle: Double, dt: Double): Double {
+        val w = shown.toDouble(); val f = filmed.toDouble()
+        val allW = if (f > w) f else w; val allH = if (f > w) 1.0 else w / f
+        val need = Pose(angle.toFloat(), 0f, 0f, room.toFloat()).enlarge(w, 1.0, allW, allH)
+        closeness = if (need > closeness) need else closeness + (need - closeness) * (1 - exp(-dt / 1.8))
+        if (closeness - need < 0.002) { closeness = need; return room }
+        val a = angle * PI / 180; val c = abs(cos(a)); val n = abs(sin(a))
+        return min(allW - (w * c + n) / closeness, allH - (c + w * n) / closeness).div(2).coerceIn(room, max(room, 0.2))
+    }
+
+    /** The springs of a car: they answer to the road, dip when it brakes and rise when it speeds up. */
+    private fun drive(dt: Double, surge: Double) {
+        val road = walking * (0.006 * noise(time * 1.7, 11) + 0.010 * noise(time * 0.9, 12).pow(3) + 0.004 * noise(time * 3.7, 13)) - 0.010 * surge
+        var left = dt
+        while (left > 0) { // in small steps, or a slow phone would make it swing up
+            val h = min(left, 0.01); left -= h
+            bodySpeed += ((road - body) * 180 - bodySpeed * 11) * h
+            body += bodySpeed * h
+        }
+    }
+
+    /** Right, down (in heights of the picture) and lean (degrees) at normal strength. Stays within [SHAKE_ROOM]. */
     private fun shakeAt(t: Double): Triple<Double, Double, Double> {
-        fun wave(hz: Double, phase: Double) = sin(2 * PI * hz * t + phase)
+        // Somebody holding a camera: it drifts slowly, and trembles only a little.
+        fun hand(k: Double) = Triple(
+            k * (0.0092 * noise(t * 0.45, 1) + 0.0044 * noise(t * 1.3, 2) + 0.0008 * noise(t * 5.5, 3)),
+            k * (0.0088 * noise(t * 0.40, 4) + 0.0046 * noise(t * 1.2, 5) + 0.0009 * noise(t * 6.1, 6)),
+            k * (0.55 * noise(t * 0.35, 7) + 0.25 * noise(t * 1.1, 8)))
         return when (shakeKind) {
-            Shake.OFF, Shake.HANDHELD -> Triple(
-                0.010 * wave(0.31, 0.0) + 0.005 * wave(0.83, 1.7) + 0.0016 * wave(2.17, 4.1),
-                0.009 * wave(0.27, 2.3) + 0.005 * wave(0.71, 0.4) + 0.0018 * wave(2.53, 3.0),
-                0.6 * wave(0.23, 0.9) + 0.25 * wave(0.94, 2.2))
+            Shake.OFF, Shake.HANDHELD -> hand(1 + 0.35 * walking)
             Shake.WALK -> {
-                // The body rises and falls with every step and sways once every two. Standing still it steps on the spot.
-                val part = stepPhase - floor(stepPhase)
-                val rise = sin(PI * part) - 2 / PI
-                val landing = -0.45 * exp(-part * 9) * sin(part * 38)
-                val gait = 0.55 + 0.45 * walking
-                Triple(gait * 0.012 * sin(PI * stepPhase) + 0.002 * wave(0.37, 1.1), -gait * 0.021 * (rise + landing) + 0.002 * wave(0.29, 2.0), gait * 0.7 * sin(PI * stepPhase + 0.6))
+                // The body sinks and rises once with every step and sways from foot to foot. It only does so on the move.
+                val (hx, hy, hr) = hand(1 - 0.4 * walking)
+                val stride = sqrt(walking) * (1 + 0.2 * noise(stepPhase * 0.5, 9)) // no two steps are the same
+                Triple(hx + stride * 0.0075 * sin(PI * stepPhase), hy + stride * (0.0095 * cos(2 * PI * stepPhase) + 0.0022 * cos(4 * PI * stepPhase + 0.6)),
+                    hr + stride * 0.55 * sin(PI * stepPhase + 0.5))
             }
             Shake.CAR -> {
-                // Mostly up and down: the engine and tyres never stop, and now and then the road has a bump.
-                val road = 0.6 + 0.4 * wave(0.17, 0.0) * wave(0.29, 1.0)
-                val bump = wave(0.41, 0.7).pow(8) * wave(3.1, 0.0)
-                Triple(0.0016 * wave(0.53, 0.0) + road * 0.0010 * wave(6.3, 1.0),
-                    0.0020 * wave(0.79, 1.3) + road * (0.0040 * wave(7.9, 0.5) + 0.0028 * wave(11.3, 3.3) + 0.0022 * wave(4.7, 2.1)) + 0.010 * bump,
-                    0.25 * wave(0.61, 0.0) + road * 0.12 * wave(5.3, 1.9))
+                // The engine hums, the road shakes the more the faster it goes, and in a bend the car leans outwards.
+                val hum = 0.0004 + 0.0009 * walking
+                val bend = (turning / 45).coerceIn(-1.5, 1.5) * (0.35 + 0.65 * walking)
+                Triple(0.0025 * walking * noise(t * 0.8, 14) + hum * noise(t * 9.0, 15), body + 0.0012 * noise(t * 0.5, 16) + hum * noise(t * 10.0, 17),
+                    -2.2 * bend + walking * 0.45 * noise(t * 1.1, 18))
             }
         }
+    }
+
+    /** Wanders between -1 and 1, about once for every step of [at], without ever repeating. Each [track] goes its own way. */
+    private fun noise(at: Double, track: Int): Double {
+        fun point(i: Int): Double {
+            var n = i * 374761393 + track * 668265263
+            n = (n xor (n ushr 13)) * 1274126177
+            return ((n xor (n ushr 16)) and 0x7fffffff) / 1073741823.5 - 1
+        }
+        val i = floor(at); val f = at - i
+        val a = point(i.toInt()); val b = point(i.toInt() + 1)
+        return a + (b - a) * f * f * f * (f * (f * 6 - 15) + 10)
     }
 
     /** Two low-pass filters in a row: removes tremor and starts and stops softly, like a gimbal. */
@@ -442,5 +539,7 @@ class MotionEngine {
         private const val MAX_LEAN = 60.0
         private const val TURNED_FOR = 1.2 // seconds
         private const val ROLL_PER_SECOND = 45.0
+        private const val STEER_PER_SECOND = 95.0
+        private const val SHAKE_ROOM = 0.024
     }
 }

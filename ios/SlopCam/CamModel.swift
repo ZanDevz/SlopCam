@@ -24,7 +24,11 @@ struct Settings: Codable, Equatable {
 }
 
 enum PcState { case waitingForGame, starting, failed, noFfmpeg, unsupported, notFocused, inputOff, freecamOff, freecamChecking, freecamMissing, ready }
-enum Note { case saved, saveFailed, recordFailed, noGyro, noTilt, freecamFirst, heldOddly, calibrated, calibrationFailed }
+enum Note { case saved, saveFailed, recordFailed, noGyro, noTilt, freecamFirst, heldOddly, calibrated, calibrationFailed, trackLost }
+/// Keeping something in the middle of the picture. Picking waits for the finger, found for the PC.
+enum Tracking: Int { case off, picking, found, following, searching }
+/// Where something is on the screen: middle and size, counted from the middle of the picture in heights of it.
+struct Mark: Equatable { var x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat, searching = false }
 
 /// The controls as the network thread reads them, 120 times a second.
 final class ControlInput: @unchecked Sendable {
@@ -48,7 +52,10 @@ final class CamModel: ObservableObject {
     /// Width by height of the picture as it should be seen, and of all that arrives. The rest fills the corners when it leans.
     @Published private(set) var aspect: CGFloat = 9.0 / 16
     @Published private(set) var filmed: CGFloat = 9.0 / 16
-    @Published var slow = false { didSet { motion.set(slow: slow); let on = slow; input.update { $0.slow = on } } }
+    /// Walks slowly, for calm shots. Turning is as quick as ever.
+    @Published var slow = false { didSet { let on = slow; input.update { $0.slow = on } } }
+    @Published private(set) var tracking = Tracking.off
+    @Published private(set) var mark: Mark?
     @Published private(set) var gyroOn = false
     @Published private(set) var zoom: Float = 1
     @Published private(set) var recordingSince: Date?
@@ -72,6 +79,7 @@ final class CamModel: ObservableObject {
     let input = ControlInput(), pose = PoseBox()
     private var freshFreecam = true // it was off, so it starts anew
     private var oddTold = false
+    private var pickedAt = Date.distantPast
     private let sensors = CMMotionManager()
     private let sensorQueue = OperationQueue()
     private var client: CamClient?
@@ -132,7 +140,7 @@ final class CamModel: ObservableObject {
             link: { [weak self] l in Task { @MainActor in self?.linked(l) } },
             frame: { [weak self] f in
                 player.play(f)
-                if let a = shape.changed(f) { Task { @MainActor in self?.filmed = a } }
+                if let a = shape.changed(f) { motion.set(filmed: a); Task { @MainActor in self?.filmed = a } }
             },
             status: { [weak self] d in Task { @MainActor in self?.status(d) } },
             ping: { [weak self] ms in Task { @MainActor in self?.ping = ms } },
@@ -141,18 +149,19 @@ final class CamModel: ObservableObject {
                 if n.stage == "ready" { clips.offered(n) }
                 Task { @MainActor in self?.heard(n) }
             },
-            chunk: { id, offset, data in clips.chunk(id: id, offset: offset, data) })
+            chunk: { id, offset, data in clips.chunk(id: id, offset: offset, data) },
+            track: { [weak self] box in Task { @MainActor in self?.saw(box) } })
         let box = SettingsBox(streamSettings)
         settingsBox = box
         client = CamClient(pairing: pairing, events: events, settings: { box.value }, control: { dt in
             let hands = input.now
-            let o = motion.step(min(dt, 0.1), forward: hands.moveY, side: hands.moveX)
+            let pace: Float = hands.slow ? 0.35 : 1
+            let o = motion.step(min(dt, 0.1), forward: hands.moveY * pace, side: hands.moveX * pace)
             guard input.armed else { pose.level(); return ControlState(epoch: hands.epoch) }
             pose.set(o)
             var flags: ControlFlags = hands.holdRight ? [.holdRight] : []
             if o.aiming { flags.insert(.aim) }
-            let pace: Float = hands.slow ? 0.35 : 1
-            return ControlState(epoch: hands.epoch, flags: flags, yaw: o.yaw, pitch: o.pitch, moveX: hands.moveX * pace, moveY: hands.moveY * pace,
+            return ControlState(epoch: hands.epoch &+ o.landings, flags: flags, yaw: o.yaw, pitch: o.pitch, moveX: hands.moveX * pace, moveY: hands.moveY * pace,
                                 moveZ: hands.moveZ * pace, zoom: o.zoom, pose: o.pose)
         })
         client?.start()
@@ -166,7 +175,8 @@ final class CamModel: ObservableObject {
         clock?.invalidate()
         recordingSince = nil // the PC keeps recording for a while, in case the user comes right back
         input.armed = false
-        motion.hold(roll: 0)
+        motion.hold(roll: 0); motion.set(steer: 0)
+        tracking = .off; mark = nil
         player.reset()
         sensors.stopDeviceMotionUpdates()
         input.update { $0.moveX = 0; $0.moveY = 0; $0.moveZ = 0 }
@@ -198,7 +208,7 @@ final class CamModel: ObservableObject {
         if l != .connected { calibrating = false; input.armed = false } else if !hasGyro { show(.noGyro, seconds: 5) }
     }
 
-    private struct Status: Decodable { var video: String, gameFound: Bool, focused: Bool, inputEnabled: Bool, calibration: String, calibrated: Bool, freecam: String, recording: String, zoomShift: Double?, shown: Double? }
+    private struct Status: Decodable { var video: String, gameFound: Bool, focused: Bool, inputEnabled: Bool, calibration: String, calibrated: Bool, freecam: String, recording: String, zoomShift: Double?, shown: Double?, track: String?, trackYaw: Double?, trackPitch: Double? }
 
     private func status(_ json: Data) {
         guard let s = try? JSONDecoder().decode(Status.self, from: json) else { return }
@@ -215,16 +225,27 @@ final class CamModel: ObservableObject {
             else { .ready }
         if newLink { newLink = false; if s.recording == "off" { recordingSince = nil } }
         let on = pc == .ready
+        let follows = s.track == "following" || s.track == "searching"
+        if follows { motion.follow() } else if motion.isFollowing {
+            let yaw = Float(s.trackYaw ?? 0), pitch = Float(s.trackPitch ?? 0)
+            motion.land(yaw: yaw, pitch: pitch)
+            pose.landed(yaw: yaw, pitch: pitch)
+            if s.track == "lost" { show(.trackLost, seconds: 4) }
+            tracking = .off
+        } else if tracking == .found, Date().timeIntervalSince(pickedAt) > 2.5 { tracking = .off; show(.trackLost, seconds: 4) } // the PC could not
+        if follows { tracking = s.track == "searching" ? .searching : .following }
+        if !on, !follows { tracking = .off }
+        if tracking.rawValue < Tracking.found.rawValue { mark = nil }
         if s.freecam != "on" { freshFreecam = true }
         if on, !input.armed {
             if freshFreecam { motion.reset(); oddTold = false } else { motion.resume(yaw: pose.last.yaw, pitch: pose.last.pitch) }
             freshFreecam = false
             input.update { $0.epoch &+= 1 }
         }
-        if let shown = s.shown, (0.2...5).contains(shown), abs(CGFloat(shown) - aspect) > 0.002 { aspect = CGFloat(shown) }
+        if let shown = s.shown, (0.2...5).contains(shown), abs(CGFloat(shown) - aspect) > 0.002 { aspect = CGFloat(shown); motion.set(shown: aspect) }
         motion.zoomedOnPc(s.zoomShift ?? 0)
         input.armed = on
-        if !on { motion.hold(roll: 0); input.update { $0.moveX = 0; $0.moveY = 0; $0.moveZ = 0 } }
+        if !on { motion.hold(roll: 0); motion.set(steer: 0); input.update { $0.moveX = 0; $0.moveY = 0; $0.moveZ = 0 } }
         calibrated = s.calibrated
         let running = s.calibration == "running"
         if calibrating, !running { show(s.calibration == "done" ? .calibrated : .calibrationFailed, seconds: 4) }
@@ -271,6 +292,35 @@ final class CamModel: ObservableObject {
         let speed = Float(settings.speed)
         input.update { $0.moveZ = z * speed }
     }
+    /// The steering control, from -1 (left) to 1 (right).
+    func steer(_ x: Float) { motion.set(steer: x == 0 || blocked() ? 0 : x) }
+
+    func toggleTracking() {
+        if tracking != .off { // the PC says when it has let go
+            client?.trackStop()
+            if tracking.rawValue < Tracking.following.rawValue { tracking = .off }
+            return
+        }
+        if blocked() { return }
+        tracking = .picking
+        client?.trackReady()
+    }
+
+    /// The finger tapped something, or drew a box around it. Counted like the mark.
+    func pick(_ at: CGPoint, _ size: CGSize) {
+        guard tracking == .picking, !blocked() else { return }
+        let p = pose.now.inPicture(at, shown: aspect, filmed: filmed), all = Pose.all(shown: aspect, filmed: filmed)
+        tracking = .found; pickedAt = Date()
+        func part(_ v: CGFloat) -> Float { Float(min(max(v, 0), 1)) }
+        client?.track(Box(x: part(p.x), y: part(p.y), w: part(size.width / all.width), h: part(size.height / all.height)))
+    }
+
+    private func saw(_ b: Box) {
+        guard tracking.rawValue >= Tracking.found.rawValue else { return }
+        let p = pose.now.onScreen(CGPoint(x: CGFloat(b.x), y: CGFloat(b.y)), shown: aspect, filmed: filmed), all = Pose.all(shown: aspect, filmed: filmed)
+        mark = Mark(x: p.x, y: p.y, w: CGFloat(b.w) * all.width, h: CGFloat(b.h) * all.height, searching: b.searching)
+    }
+
     /// A tilt button: 1 clockwise, -1 the other way, 0 let go.
     func tilt(_ direction: Double) { motion.hold(roll: direction == 0 || blocked() ? 0 : direction) }
 

@@ -19,6 +19,12 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(hex(packet), "534301068c541200000005ed4c4cc5a4a0c83d3039fca70e0c5da91ab74a1f6f52125ff01e0d4b2181b64214de6e733f1810d473734966d1231aa7d2b49cfe6d36ca030e9744")
         XCTAssertEqual(sender.open(packet)?.content, state.bytes)
         for i in packet.indices { var bad = packet; bad[i] ^= 0x40; XCTAssertNil(sender.open(bad)) }
+        let mark = Data(stride(from: 0, to: 88, by: 2).map { i in UInt8(Array("534305068c54120000000981951aeea3b88c9f52604815891de86485a2cc04ed7b053f5a96ea0a49176c1bf1")[i...i + 1].map(String.init).joined(), radix: 16)! })
+        let opened = try XCTUnwrap(UdpCipher(key: keys.udpDown, session: keys.sessionId).open(mark))
+        XCTAssertEqual(opened.kind, UdpCipher.Kind.track); XCTAssertEqual(opened.seq, 9)
+        XCTAssertEqual(Box(packet: opened.content), Box(x: 0.25, y: 0.625, w: 0.1, h: 0.2, searching: true))
+        XCTAssertEqual(hex(Box(x: 0.25, y: 0.625, w: 0.1, h: 0.2).bytes), "3e8000003f2000003dcccccd3e4ccccd")
+        XCTAssertNil(Box(packet: Data(count: 17)))
         var records = RecordCipher(key: keys.clientToServer)
         _ = try records.seal(2, Data())
         XCTAssertEqual(hex(try records.seal(2, Data([0xAA, 0xBB]))), "00000013d410a01e9a740de1fe9c848720934845b66c73")
@@ -72,8 +78,8 @@ final class CoreTests: XCTestCase {
             m.onGravity((-sin(a), cos(a), 0))
             return settle(m, 1).pose.angle
         }
-        XCTAssertEqual(lean(2), 0, accuracy: 0.01); XCTAssertEqual(lean(20), 18, accuracy: 0.1)
-        XCTAssertEqual(lean(-20), -18, accuracy: 0.1); XCTAssertEqual(lean(90), 0, accuracy: 0.1)
+        XCTAssertEqual(lean(1.5), 0, accuracy: 0.4); XCTAssertEqual(lean(20), 20, accuracy: 0.1)
+        XCTAssertEqual(lean(-20), -20, accuracy: 0.1); XCTAssertEqual(lean(90), 0, accuracy: 0.1)
     }
 
     private typealias Axis = (x: Double, y: Double, z: Double)
@@ -159,9 +165,47 @@ final class CoreTests: XCTestCase {
             XCTAssertEqual(settle(m, 6).pose.y, 0, accuracy: 0.0001)
             return (x.max()! - x.min()!, y.max()! - y.min()!)
         }
-        let car = span(.car, 0)
-        XCTAssertGreaterThan(car.up, car.side * 2)
-        XCTAssertGreaterThan(span(.walk, 1).up, span(.walk, 0).up * 1.3)
+        for kind in [Shake.walk, .car] {
+            let moving = span(kind, 1)
+            XCTAssertGreaterThan(moving.up, span(kind, 0).up * 1.8); XCTAssertGreaterThan(moving.up, moving.side * 1.2)
+        }
+    }
+
+    func testSteeringIsASmoothBend() {
+        let m = engine(gyro: false)
+        m.set(steer: 1)
+        let path = (0..<120).map { _ in m.step(1 / 120, forward: 0) }
+        XCTAssertLessThan((path[1].yaw - path[0].yaw) * 120, 12)
+        XCTAssertEqual((path[119].yaw - path[118].yaw) * 120, 95, accuracy: 2); XCTAssertTrue(path[119].aiming)
+        m.set(steer: 0)
+        let end = settle(m, 2).yaw
+        XCTAssertEqual(settle(m, 1).yaw, end, accuracy: 0.001)
+    }
+
+    func testWhileThePcFollowsThePhoneDoesNotTurnTheCamera() {
+        let m = engine()
+        turn(m, (0, -1, 0), up: (0, 1, 0))
+        let before = settle(m)
+        m.follow(); m.set(steer: 1); m.drag(yaw: 30, pitch: 10); m.release(yawSpeed: 50, pitchSpeed: 0); m.center()
+        turn(m, (0, -1, 0), up: (0, 1, 0))
+        let during = settle(m, 1)
+        XCTAssertEqual(during.yaw, before.yaw, accuracy: 0.01); XCTAssertEqual(during.pitch, before.pitch, accuracy: 0.01); XCTAssertTrue(during.aiming)
+        m.set(steer: 0); m.land(yaw: 120, pitch: 15)
+        let after = m.step(1 / 120, forward: 0)
+        XCTAssertEqual(after.landings, during.landings + 1)
+        XCTAssertEqual(after.yaw, 120, accuracy: 0.1); XCTAssertEqual(after.pitch, 15, accuracy: 0.1)
+        turn(m, (0, -1, 0), up: (0, 1, 0))
+        let end = settle(m, 1)
+        XCTAssertEqual(end.yaw, 210, accuracy: 0.5); XCTAssertEqual(end.pitch, 15, accuracy: 0.5)
+    }
+
+    func testAFingerFindsThePointItTouches() {
+        for filmed in [CGFloat(0.76), 0.5625, 0.4] {
+            for pose in [Pose(), Pose(angle: 20, x: 0.01, y: -0.02, room: 0.02), Pose(angle: -170, x: 0, y: 0, room: 0.05)] {
+                let p = CGPoint(x: 0.2, y: 0.7), back = pose.inPicture(pose.onScreen(p, shown: 0.5625, filmed: filmed), shown: 0.5625, filmed: filmed)
+                XCTAssertEqual(back.x, p.x, accuracy: 1e-4); XCTAssertEqual(back.y, p.y, accuracy: 1e-4)
+            }
+        }
     }
 
     func testSplitsParameterSets() {

@@ -28,7 +28,7 @@
     <string name="shake_car">Mobil</string>
     <string name="hit">Benturan</string>
     <string name="dolly">Dolly zoom</string>
-    <string name="slow">Pelan</string>
+    <string name="slow">Jalan pelan</string>
     <string name="roll_left">Miring kiri</string>
     <string name="roll_right">Miring kanan</string>
     <string name="freecam">Freecam</string>
@@ -102,4 +102,11 @@
     <string name="ask_pair_yes">Hubungkan</string>
     <string name="ask_pair_no">Batal</string>
     <string name="no_decoder">HP ini tidak punya pemutar video H.264, jadi gambar game tidak bisa ditampilkan.</string>
+    <string name="steer">Belokkan kamera ke kiri atau kanan</string>
+    <string name="track">Lacak benda</string>
+    <string name="track_stop">Berhenti melacak</string>
+    <string name="track_pick">Gambar: ketuk benda untuk dilacak</string>
+    <string name="msg_track_pick">Ketuk benda yang mau diikuti kamera, atau gambar kotak di sekelilingnya</string>
+    <string name="msg_track_searching">Mencari bendanya…</string>
+    <string name="note_track_lost">Bendanya hilang dari gambar. Pilih lagi kalau sudah terlihat.</string>
 </resources>
