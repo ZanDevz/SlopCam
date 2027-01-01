@@ -352,6 +352,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
 
     fun shutter() { if (photoMode && !blocked()) client?.photo(look) }
 
+    /** The last shot is no longer there, for example because it was deleted in the gallery. */
+    fun forgetShot() { lastSaved = null }
+
     private fun onSaved(uri: Uri?) { main.post { if (uri != null) lastSaved = uri; show(if (uri != null) Note.SAVED else Note.SAVE_FAILED, if (uri != null) 2200 else 5000) } }
 
     private fun show(n: Note, millis: Long = 2200) {

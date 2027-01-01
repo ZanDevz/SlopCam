@@ -28,7 +28,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
@@ -99,7 +101,10 @@ class MainActivity : ComponentActivity() {
                 override fun zoomBy(factor: Float) = vm.zoomBy(factor)
                 override fun setPhotoMode(photo: Boolean) { vm.photoMode = photo }
                 override fun shutter() = vm.shutter()
-                override fun openLastShot() { shot = vm.lastSaved }
+                override fun openLastShot() {
+                    val uri = vm.lastSaved ?: return
+                    lifecycleScope.launch { if (isThere(uri)) shot = uri else if (vm.lastSaved == uri) vm.forgetShot() }
+                }
                 override fun openSettings() { settingsOpen = true }
                 override fun scanAgain() = vm.forget()
             }
@@ -129,14 +134,20 @@ class MainActivity : ComponentActivity() {
 
     private fun view(uri: Uri) {
         try { startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
-        catch (_: ActivityNotFoundException) { } catch (_: SecurityException) { }
+        catch (_: ActivityNotFoundException) { }
+        catch (_: SecurityException) { vm.forgetShot() } // deleted meanwhile: Android then refuses to pass it on
+    }
+
+    /** Somebody may have deleted the shot in the gallery. */
+    private suspend fun isThere(uri: Uri) = withContext(Dispatchers.IO) {
+        try { contentResolver.openFileDescriptor(uri, "r")?.use { true } == true } catch (_: IOException) { false } catch (_: RuntimeException) { false }
     }
 }
 
 @Composable
 private fun thumbnailOf(uri: Uri?, size: Int) = LocalContext.current.contentResolver.let { resolver ->
     produceState<Bitmap?>(null, uri) {
-        if (uri != null) value = withContext(Dispatchers.IO) { try { resolver.loadThumbnail(uri, Size(size, size), null) }
+        value = if (uri == null) null else withContext(Dispatchers.IO) { try { resolver.loadThumbnail(uri, Size(size, size), null) }
             catch (_: IOException) { null } catch (_: RuntimeException) { null } catch (_: OutOfMemoryError) { null } } // deleted meanwhile, or the phone is full }
     }
 }
