@@ -133,8 +133,9 @@ public class FollowTests(ITestOutputHelper output)
 
     /// <summary>The whole loop without a screen: mouse, a freecam with its slow spring at 60 fps, late pictures with a little noise.</summary>
     /// <param name="sensitivity">How much further the game really turns than SlopCam believes.</param>
+    /// <param name="waits">How much later the game's pictures show than SlopCam is told, in seconds.</param>
     /// <returns>How far the thing was from the middle, in degrees, 120 times a second.</returns>
-    static List<double> Play(Func<double, double> thing, double seconds, double sensitivity = 1, double lag = 1 / Math.PI, double late = 0.045, double gone = -1, int fps = 60)
+    static List<double> Play(Func<double, double> thing, double seconds, double sensitivity = 1, double lag = 1 / Math.PI, double late = 0.045, double gone = -1, int fps = 60, double waits = 0)
     {
         var mouse = new Mouse();
         var map = new InputMapper(mouse) { Traits = new(TiltRate: 90), Tuning = new(LagSeconds: lag) };
@@ -159,11 +160,11 @@ public class FollowTests(ITestOutputHelper output)
                 else for (int k = 0; k < 8; k++) { double w = 2 / lag, h = 1.0 / fps / 8; speed += (w * w * (goal - yaw) - 2 * w * speed) * h; yaw += speed * h; }
                 made.Enqueue((t, thing(t) - yaw));
             }
-            while (made.Count > 0 && made.Peek().At <= t - late)
+            while (made.Count > 0 && made.Peek().At <= t - late - waits)
             {
                 var (at, beside) = made.Dequeue();
                 if (at > gone && gone > 0 && at < gone + 0.5) continue;
-                map.Seen(Math.Tan(beside * Math.PI / 180) + (random.NextDouble() - 0.5) * 0.004, 0, t - at);
+                map.Seen(Math.Tan(beside * Math.PI / 180) + (random.NextDouble() - 0.5) * 0.004, 0, late);
             }
             if (i % 2 == 0) { map.Apply(phone); map.Glide(1 / 120.0); off.Add(thing(t) - yaw); }
         }
@@ -185,6 +186,27 @@ public class FollowTests(ITestOutputHelper output)
         Assert.InRange(off.Skip(420).Max(Math.Abs), 0, 0.6);
         // At rest means still: no trembling from the noise in the pictures.
         Assert.InRange(off.Skip(480).Zip(off.Skip(481), (a, b) => Math.Abs(b - a) * 120).Average(), 0, 1.5);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(0.06)]
+    [InlineData(0.1)] // a heavy game on a real PC: the camera used to swing round and round here
+    [InlineData(0.15)]
+    [InlineData(0.22)]
+    public void Does_not_swing_in_a_game_that_shows_its_pictures_late(double waits)
+    {
+        foreach (var (sensitivity, fps, lag) in new[] { (1.0, 60, 1 / Math.PI), (1.25, 50, 1 / Math.PI), (0.8, 60, 1 / Math.PI), (1.0, 30, 1 / Math.PI), (1.0, 60, 0.4) })
+        {
+            var still = Play(_ => 15, 6, sensitivity, lag, fps: fps, waits: waits);
+            var near = Play(_ => 1.5, 8, sensitivity, lag, fps: fps, waits: waits); // hardly any turn to learn the delay from
+            var car = Play(t => 25 * Math.Sin(t * 1.5), 8, sensitivity, lag, fps: fps, waits: waits);
+            double Worst(List<double> off, double from) => off.Skip((int)(from * 120)).Max(Math.Abs);
+            output.WriteLine($"{waits * 1000:0} ms, x{sensitivity}, {fps} fps, lag {lag:0.00}: still {Worst(still, 0):0.0} then {Worst(still, 3):0.00}, near {Worst(near, 3):0.00}, a car {Worst(car, 2.5):0.0}");
+            Assert.InRange(Worst(still, 3), 0, 1);
+            Assert.InRange(Worst(near, 3), 0, 1);
+            Assert.InRange(Worst(car, 2.5), 0, 6 + 22 * waits); // what it does in the meantime nobody can know
+        }
     }
 
     [Theory]

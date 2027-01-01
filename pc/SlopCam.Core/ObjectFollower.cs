@@ -94,7 +94,8 @@ public sealed class ObjectFollower(VideoPipeline video) : IAsyncDisposable
             var past = new Queue<(double At, Shot Shot)>();
             var spare = new Stack<byte[]>();
             ObjectTracker? tracker = null;
-            double lastSeen = 0, checkedAt = 0;
+            double lastSeen = 0, checkedAt = 0, began = 0;
+            int pictures = 0;
             while (true)
             {
                 var pixels = spare.Count > 0 ? spare.Pop() : new byte[p.Width * p.Height * 4];
@@ -114,7 +115,8 @@ public sealed class ObjectFollower(VideoPipeline video) : IAsyncDisposable
                     if (!Begin()) return FollowState.Off;
                     tracker = new ObjectTracker(known[0].Shot, new Spot(k.X * p.Width, k.Y * p.Height, k.W * p.Width, k.H * p.Height));
                     foreach (var (_, s) in known.Skip(1)) tracker.Next(s);
-                    lastSeen = now;
+                    (lastSeen, began, pictures) = (now, now, 0);
+                    Trace.Write($"picked at {k.X:0.00} {k.Y:0.00}, box {tracker.Spot.W:0}x{tracker.Spot.H:0}");
                 }
                 else if (tracker is null)
                 {
@@ -134,6 +136,8 @@ public sealed class ObjectFollower(VideoPipeline video) : IAsyncDisposable
                 else if (!Goes()) return FollowState.Off;
                 else if (now - lastSeen > PatienceSeconds) return FollowState.Lost;
                 _state = tracker.Seen ? FollowState.Following : FollowState.Searching;
+                if (Trace.On && ++pictures % 6 == 0)
+                    Trace.Write($"{_state} x {(spot.X - p.Width / 2.0) * scale:0.000} y {(spot.Y - p.Height / 2.0) * scale:0.000} box {spot.W:0}x{spot.H:0} of {p.Width}x{p.Height} clear {tracker.Clearness:0} like {tracker.Like:0.00} work {Effort:0.0} ms {pictures / Math.Max(0.1, now - began):0} a second {Why}");
                 Tell(Mark(tracker.Seen, spot, p.Width, p.Height));
                 double took = (clock.Elapsed.TotalSeconds - now) * 1000;
                 Effort += (took - Effort) * 0.05;

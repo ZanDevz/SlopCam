@@ -5,6 +5,10 @@ namespace SlopCam.Core;
 /// late, so steering by what the picture shows now would swing back and forth. This works out where the camera must have
 /// been looking when the picture was made, from the mouse it was sent, and so in which direction the thing really is. All
 /// angles are in degrees and count like the phone's.
+///
+/// For that it must know how late a picture is. A busy game keeps finished pictures waiting, a tenth of a second and more,
+/// and with a wrong guess the camera swings wider and wider around a thing that stands still. So <see cref="Lateness"/> is
+/// measured all the time, from how the thing moves in the picture when the camera turns.
 /// </summary>
 public sealed class FollowControl
 {
@@ -13,12 +17,15 @@ public sealed class FollowControl
     const double MostSpeed = 260;   // degrees per second
     readonly double _lag;
     readonly Axis _yaw, _pitch;
+    readonly Lateness _late;
     double _time, _seenAt = double.NegativeInfinity;
 
     /// <param name="lag">How long the game's camera trails behind the mouse, in seconds.</param>
-    public FollowControl(double yaw, double pitch, double lag)
+    /// <param name="late">What is known about this game's delay. Keep it for the next time.</param>
+    public FollowControl(double yaw, double pitch, double lag, Lateness? late = null)
     {
         _lag = lag;
+        _late = late ?? new();
         (_yaw, _pitch) = (new(yaw, 0.7), new(pitch, 0.25));
     }
 
@@ -45,8 +52,11 @@ public sealed class FollowControl
         double ahead = Math.Cos(a) + y * Math.Sin(a), up = Math.Sin(a) - y * Math.Cos(a);
         double side = Math.Atan2(x, Math.Max(ahead, 0.15)) * 180 / Math.PI, height = Math.Atan2(up, Math.Sqrt(x * x + ahead * ahead)) * 180 / Math.PI;
         bool first = _time - _seenAt > 0.5; // or out of sight for so long that it may be anywhere: then the camera swings there as softly as at first
-        _yaw.See(side, at, first);
-        _pitch.See(height - tilt, at, first);
+        _late.See(at, side, height - tilt, first, _yaw.CameraAt, _pitch.CameraAt);
+        at -= _late.Seconds;
+        // Counted in what the mouse has to do for it.
+        _yaw.See(side / _late.Turns, at, first);
+        _pitch.See((height - tilt) / _late.Turns, at, first);
         if (first) _begun = _time;
         _seenAt = _time;
     }
@@ -65,7 +75,8 @@ public sealed class FollowControl
     sealed class Axis(double start, double rolls)
     {
         const double Trust = 0.24; // how much one picture counts against those before
-        readonly Queue<(double At, double Angle)> _was = new();
+        const double Memory = Lateness.Window + Lateness.Most + 0.4;
+        readonly List<(double At, double Angle)> _was = [];
         double _sent = start, _camera = start, _speed; // what the mouse asked for, and what the camera made of it
         double _thing = start, _pace, _thingAt, _off;  // where the thing is and how fast it moves
         public double Goal { get; private set; } = start;
@@ -80,19 +91,19 @@ public sealed class FollowControl
                 _camera = _sent + (off + k * dt) * decay;
                 _speed = (_speed - w * k * dt) * decay;
             }
-            _was.Enqueue((now, _camera));
-            while (_was.Peek().At < now - 0.6) _was.Dequeue();
+            _was.Add((now, _camera));
+            if (_was[0].At < now - 2 * Memory) _was.RemoveRange(0, _was.FindIndex(w => w.At >= now - Memory));
         }
 
-        double CameraAt(double t)
+        /// <summary>Where the camera looked at that time, as far as the mouse tells.</summary>
+        public double CameraAt(double t)
         {
-            (double At, double Angle) before = (double.NaN, 0);
-            foreach (var p in _was)
-            {
-                if (p.At >= t) return double.IsNaN(before.At) ? p.Angle : before.Angle + (p.Angle - before.Angle) * (t - before.At) / Math.Max(1e-6, p.At - before.At);
-                before = p;
-            }
-            return _camera;
+            int low = 0, high = _was.Count; // the first one that is not before
+            while (low < high) { int mid = (low + high) / 2; if (_was[mid].At < t) low = mid + 1; else high = mid; }
+            if (low == _was.Count) return _camera;
+            if (low == 0) return _was[0].Angle;
+            var (before, after) = (_was[low - 1], _was[low]);
+            return before.Angle + (after.Angle - before.Angle) * (t - before.At) / Math.Max(1e-6, after.At - before.At);
         }
 
         public void See(double beside, double at, bool first)

@@ -58,6 +58,9 @@ static class DryTrack
         ObjectTracker? tracker = null;
         double start = 0, now = start, began = 0; // milliseconds
         form.Advance(now, 0, 0);
+        // How many pictures the game keeps waiting before one shows. The program believes three, and has to find out.
+        int wait = new[] { 3, 6, 9, 12, 15 }[run % 5];
+        List<double> offs = [];
         int good = 0, clear = 0, hidden = 0, wrong = 0, unseen = 0, picture = 0;
         double away = 0, longest = 0;
         var path = new List<string>();
@@ -87,7 +90,7 @@ static class DryTrack
             double off = Math.Sqrt(seen.Right * seen.Right + seen.Up * seen.Up);
             late.Enqueue((now, new(pixels, W, H), form.CarInSight(), form.CarBox));
             inSight = form.CarInSight() ? inSight + 1 : 0;
-            if (late.Count < 4) continue;
+            if (late.Count < wait + 1) continue;
             var (at, shot, sight, box) = late.Dequeue();
             if (tracker is null)
             {
@@ -99,6 +102,10 @@ static class DryTrack
                 began = now; late.Clear();
                 if (folder != null)
                 {
+                    // For --boxes: the picture, and where the finger and the car were.
+                    var car = form.CarBox; double k = (double)W / FullW;
+                    File.WriteAllBytes(Path.Combine(folder, $"pick{run}.raw"), pixels);
+                    File.WriteAllText(Path.Combine(folder, $"pick{run}.txt"), FormattableString.Invariant($"{(form.CarAt.X - (1280 - FullW) / 2.0) * k:0} {form.CarAt.Y * k:0} {(car.Left - (1280 - FullW) / 2.0) * k:0} {(car.Right - (1280 - FullW) / 2.0) * k:0} {car.Top * k:0} {car.Bottom * k:0}"));
                     var b = tracker.Spot;
                     using var note = (Bitmap)small.Clone();
                     using (var draw = Graphics.FromImage(note))
@@ -115,7 +122,7 @@ static class DryTrack
             (saw ? sawMs : hidMs).Add(clock.Elapsed.TotalMilliseconds);
             if (was != saw) path.Add($"[{tracker.Why}]");
             var s = tracker.Spot;
-            if (saw) { double tan = Math.Tan(map.Fov * Math.PI / 360); map.Seen((s.X - W / 2.0) / (H / 2.0) * tan, (s.Y - H / 2.0) / (H / 2.0) * tan, (now - at) / 1000); }
+            if (saw) { double tan = Math.Tan(map.Fov * Math.PI / 360); map.Seen((s.X - W / 2.0) / (H / 2.0) * tan, (s.Y - H / 2.0) / (H / 2.0) * tan, 0.05); }
             if (walk > 0) { form.Down.Clear(); double turn = (now - began) % 4000; form.Down.Add(turn < 2000 == (run % 4 == 1) ? Keys.D : Keys.A); if (run % 8 < 4) form.Down.Add(Keys.ShiftKey); }
             if (folder != null && taken++ % 10 == 0)
             {
@@ -133,7 +140,7 @@ static class DryTrack
             }
             if (now - began < 1500 || gone < now) continue;
             sight &= Math.Abs(seen.Right) < 30; // it can only be found in the picture
-            if (sight) { clear++; if (off < 3.5) { good++; away = 0; } else longest = Math.Max(longest, away += 1 / 60.0); if (!saw) unseen++; }
+            if (sight) { clear++; offs.Add(off); if (off < 3.5) { good++; away = 0; } else longest = Math.Max(longest, away += 1 / 60.0); if (!saw) unseen++; }
             else hidden++;
             // Is the frame on the car? Its middle may be off by half a car, as when only the tail shows.
             double cx = (box.X + box.Width / 2 - (1280 - FullW) / 2.0) * W / FullW, cy = (box.Y + box.Height / 2) * H / FullH, half = Math.Max(box.Width, box.Height) * W / FullW / 2;
@@ -149,6 +156,6 @@ static class DryTrack
             // Every other run the thing is gone for good after a while. Whatever it follows then is something else.
             if (run % 4 < 2 && now - began > 7000 && sight && form.Drive != null) { form.Drive = null; gone = now; path.Add("gone"); }
         }
-        return $"run {run}{(walk > 0 ? " walking" : "")}: in the middle {(clear == 0 ? 0 : 100 * good / clear)} % of the time it was in sight, longest away {longest:0.0} s, hidden {hidden}, not found though in sight {unseen}, on something else {wrong} of {picture}, {(gone < now ? $"ghosts {ghosts}" : "never gone")}; {sawMs.Average():0.0} / {hidMs.Average():0.0} ms, like {Low(likeOn)} / {High(likeOff)}, missed {Low(truths)}, best {High(mosts)} | {string.Join(' ', path)}";
+        return $"run {run}{(walk > 0 ? " walking" : "")}: in the middle {(clear == 0 ? 0 : 100 * good / clear)} % of the time it was in sight, longest away {longest:0.0} s, off {High(offs)}, waits {wait * 1000 / 60 - 50} ms more, measured {map.Late.Seconds * 1000:0} ({map.Late.Measured}x, turns {map.Late.Turns:0.00}), hidden {hidden}, not found though in sight {unseen}, on something else {wrong} of {picture}, {(gone < now ? $"ghosts {ghosts}" : "never gone")}; {sawMs.Average():0.0} / {hidMs.Average():0.0} ms, like {Low(likeOn)} / {High(likeOff)}, missed {Low(truths)}, best {High(mosts)} | {string.Join(' ', path)}";
     }
 }

@@ -36,6 +36,13 @@ static class Program
             DryTrack.RunAll(dry, args.ElementAtOrDefault(2));
             return 0;
         }
+        // --track-film FILM WIDTH HEIGHT FIRST X Y COUNT REPORT: the tracker on a film of a real game, tapped at X, Y.
+        if (args is ["--track-film", var film, var fw, var fh, var first, var fx, var fy, var count, var filmReport])
+        {
+            FilmTrack.Run(film, int.Parse(fw), int.Parse(fh), int.Parse(first), double.Parse(fx), double.Parse(fy), int.Parse(count), filmReport);
+            return 0;
+        }
+        if (args is ["--boxes", var stills, var sw, var sh, var list, var fits]) { FilmTrack.Boxes(stills, int.Parse(sw), int.Parse(sh), list, fits); return 0; }
         if (args is ["--scan-dry", var scan, ..]) { DryScan.Run(scan, args.Length > 2 ? int.Parse(args[2]) : 5); return 0; }
         if (args is ["--track-dry-one", var which, var into, ..])
         {

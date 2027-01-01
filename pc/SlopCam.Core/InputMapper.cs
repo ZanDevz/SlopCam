@@ -48,6 +48,8 @@ public sealed class InputMapper(IInputSink sink)
     LeadFilter _turn = new(), _tilt = new();
     double _turned, _pace; // degrees since the last Glide, and smoothed degrees per second
     FollowControl? _follow;
+    /// <summary>How late this game's pictures are; learned while following.</summary>
+    public Lateness Late { get; } = new();
     double? _left; // how far up it looked when it stopped following, until the phone goes on from there
     readonly PitchKeeper _pitch = new();
     const double UsualTilt = -10; // the phone counts from how a freecam usually looks at first; see MotionEngine
@@ -158,7 +160,7 @@ public sealed class InputMapper(IInputSink sink)
     public bool Follow()
     {
         if (!_hasBaseline || !_pitch.Known) return false;
-        _follow ??= new(_now.Yaw, _now.Pitch, Tuning.LagSeconds);
+        _follow ??= new(_now.Yaw, _now.Pitch, Tuning.LagSeconds, Late);
         Looks = (_follow.Yaw, _follow.Pitch);
         return true;
     }

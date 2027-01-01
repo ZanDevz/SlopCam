@@ -24,6 +24,7 @@ Pasang PC dan HP bersamaan kalau cara bicaranya berubah (lihat `docs/PROTOCOL.md
 | Jendela program PC | `pc/SlopCam.App/MainWindow.xaml` |
 | Tombol dan mouse yang dikirim ke Roblox | `pc/SlopCam.Core/InputMapper.cs` |
 | Mencari tombol freecam dan fiturnya | `pc/SlopCam.Core/GameScan.cs`, urutannya di `FreecamGate.cs` |
+| Mengukur jeda gambar game saat melacak | `pc/SlopCam.Core/Lateness.cs`, dipakai oleh `FollowControl.cs` |
 | Memiringkan kamera game | `pc/SlopCam.Core/RollKeeper.cs` |
 | Daftar HP yang boleh menyambung | `pc/SlopCam.Core/DeviceBook.cs` |
 | Mengetahui kamera game sedang melihat seberapa tinggi | `pc/SlopCam.Core/PitchKeeper.cs` |
@@ -49,6 +50,8 @@ dotnet build pc/TestBench -c Release
 | `TestBench --track laporan.txt` | Melacak mobil di game contoh, sekitar 45 detik. **Juga menggerakkan mouse sungguhan** |
 | `TestBench --gate laporan.txt` | Mencari freecam di game cepat, lambat, dan yang tidak punya, sekitar 2 menit. **Juga menggerakkan mouse sungguhan** |
 | `TestBench --track-dry laporan.txt` | 20 simulasi pelacakan tanpa jendela dan tanpa mouse |
+| `TestBench --boxes gambar.raw lebar tinggi daftar.txt laporan.txt` | Menilai kotak di sekeliling benda yang diketuk, dengan gambar dari game sungguhan |
+| `TestBench --track-film film.raw lebar tinggi mulai x y jumlah laporan.txt` | Menjalankan pelacak pada film dari game sungguhan |
 | `TestBench --scan-dry laporan.txt` | Simulasi pencarian freecam di banyak jenis game |
 
 ## Alat yang dipakai

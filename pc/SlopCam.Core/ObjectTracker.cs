@@ -405,11 +405,38 @@ public sealed class ObjectTracker
         return best;
     }
 
+    /// <summary>The box around the thing at this point.</summary>
+    public static Spot Outline(Shot s, double x, double y)
+    {
+        var box = ByColour(s, x, y);
+        // At night nearly everything is of the same few dark colours, and that box takes in the trees and the sky as well.
+        return Apart(s, box, out double dark) >= 0.56 || dark < 0.5 ? box : BySides(s, x, y);
+    }
+
+    /// <summary>How different the colours in a box are from those around it: from 0, the same, to 1.</summary>
+    /// <param name="dark">The share of the box that is nearly black.</param>
+    static double Apart(Shot s, Spot at, out double dark)
+    {
+        double[] mine = new double[512], others = new double[512];
+        double m = 0, o = 0, black = 0;
+        for (int py = Math.Max(0, (int)(at.Y - at.H)); py < Math.Min(s.Height, at.Y + at.H); py += 2)
+            for (int px = Math.Max(0, (int)(at.X - at.W)); px < Math.Min(s.Width, at.X + at.W); px += 2)
+            {
+                int i = (py * s.Width + px) * 4, k = (s.Pixels[i] >> 5) * 64 + (s.Pixels[i + 1] >> 5) * 8 + (s.Pixels[i + 2] >> 5);
+                if (Math.Abs(px - at.X) <= at.W / 2 && Math.Abs(py - at.Y) <= at.H / 2) { mine[k]++; m++; if (s.Pixels[i] < 48 && s.Pixels[i + 1] < 48 && s.Pixels[i + 2] < 48) black++; } else { others[k]++; o++; }
+            }
+        dark = black / Math.Max(1, m);
+        if (m < 1 || o < 1) return 0;
+        double sum = 0;
+        for (int k = 0; k < mine.Length; k++) { double a = mine[k] / m, b = others[k] / o; if (a + b > 0) sum += (a - b) * (a - b) / (a + b); }
+        return sum / 2;
+    }
+
     /// <summary>
     /// The box around the thing at this point. Learns which colours lie at the point and which far around it, and takes the
     /// box that holds the most of the first and the least of the others; then once more with the colours of that box.
     /// </summary>
-    public static Spot Outline(Shot s, double x, double y)
+    static Spot ByColour(Shot s, double x, double y)
     {
         const int n = 72, bins = 8 * 8 * 8;
         double reach = s.Height * 0.36, step = 2 * reach / n;
@@ -458,6 +485,111 @@ public sealed class ObjectTracker
         double longer = Math.Max(w, h), least = longer / 3.5; // a very thin box sees too little
         return new(x - reach + (left + right + 1) / 2.0 * step, y - reach + (top + bottom + 1) / 2.0 * step, Math.Max(w, least), Math.Max(h, least));
     }
+
+    /// <summary>
+    /// The same by the four sides: of all boxes the one whose sides each part different colours. A box that is too small has
+    /// more of the thing just outside, and one that is too large has the surroundings on both sides of an edge.
+    /// </summary>
+    static Spot BySides(Shot s, double x, double y)
+    {
+        const int n = 48, step = 2, middle = n / 2;
+        const double beside = 0.15, within = 0.2, corners = 0.3; // how wide the strips along a side are, and how much of its ends is left out, for hardly anything is a box
+        const double beyond = 0.35;   // what a side counts that lies outside the picture
+        const double larger = 0.2;    // of two that fit as well, the larger is the whole and the smaller a part of it
+        double reach = s.Height * 0.36, cell = 2 * reach / n;
+        var usual = new Spot(x, y, s.Height * 0.12, s.Height * 0.12);
+
+        // The colour of each cell around the finger, numbered in the order in which they turn up.
+        var number = new Dictionary<int, int>();
+        var kind = new int[n * n];
+        for (int gy = 0; gy < n; gy++) for (int gx = 0; gx < n; gx++)
+        {
+            double r = 0, g = 0, b = 0; int inside = 0;
+            for (int part = 0; part < 4; part++)
+            {
+                int px = (int)Math.Floor(x - reach + (gx + 0.25 + part % 2 * 0.5) * cell), py = (int)Math.Floor(y - reach + (gy + 0.25 + part / 2 * 0.5) * cell);
+                if (px < 0 || py < 0 || px >= s.Width || py >= s.Height) continue;
+                int i = (py * s.Width + px) * 4;
+                b += s.Pixels[i]; g += s.Pixels[i + 1]; r += s.Pixels[i + 2]; inside++;
+            }
+            if (inside < 2) { kind[gy * n + gx] = -1; continue; }
+            int of = Tone.Of(r / inside, g / inside, b / inside);
+            if (!number.TryGetValue(of, out int k)) number[of] = k = number.Count;
+            kind[gy * n + gx] = k;
+        }
+        int all = number.Count, wide = all + 1;
+        if (all < 2) return usual;
+
+        // How many of each kind lie above and to the left, and last how many cells in all: any box is then told from its corners.
+        var sums = new int[(n + 1) * (n + 1) * wide];
+        var row = new int[wide];
+        for (int gy = 0; gy < n; gy++)
+        {
+            Array.Clear(row);
+            for (int gx = 0; gx < n; gx++)
+            {
+                if (kind[gy * n + gx] is >= 0 and var k) { row[k]++; row[all]++; }
+                int here = ((gy + 1) * (n + 1) + gx + 1) * wide, above = (gy * (n + 1) + gx + 1) * wide;
+                for (int c = 0; c < wide; c++) sums[here + c] = sums[above + c] + row[c];
+            }
+        }
+
+        // How different two strips are, from 0 to 1; each given as left, right, top and bottom.
+        double Differ(int l, int r, int t, int b, int l2, int r2, int t2, int b2)
+        {
+            if (r2 <= l2 || b2 <= t2) return beyond;
+            int p1 = (b * (n + 1) + r) * wide, p2 = (t * (n + 1) + r) * wide, p3 = (b * (n + 1) + l) * wide, p4 = (t * (n + 1) + l) * wide;
+            int q1 = (b2 * (n + 1) + r2) * wide, q2 = (t2 * (n + 1) + r2) * wide, q3 = (b2 * (n + 1) + l2) * wide, q4 = (t2 * (n + 1) + l2) * wide;
+            double p = sums[p1 + all] - sums[p2 + all] - sums[p3 + all] + sums[p4 + all], q = sums[q1 + all] - sums[q2 + all] - sums[q3 + all] + sums[q4 + all];
+            if (p < 3 || q < 3) return beyond;
+            double sum = 0;
+            for (int c = 0; c < all; c++)
+            {
+                int pc = sums[p1 + c] - sums[p2 + c] - sums[p3 + c] + sums[p4 + c], qc = sums[q1 + c] - sums[q2 + c] - sums[q3 + c] + sums[q4 + c];
+                if (pc + qc == 0) continue;
+                double a = pc / p, o = qc / q;
+                sum += (a - o) * (a - o) / (a + o);
+            }
+            return sum / 2;
+        }
+
+        double most = 0;
+        (int L, int R, int T, int B) box = default;
+        for (int l = middle - 2; l >= 0; l -= step) for (int r = middle + 2; r <= n; r += step)
+        {
+            int w = r - l;
+            double asideX = Math.Abs((l + r) / 2.0 - middle) / w;
+            if (asideX > 0.42 || w > n * 0.95) continue; // the finger does not aim at the edge
+            int ix = Math.Max(1, (int)Math.Round(w * within)), cx = (int)Math.Round(w * corners), ox = Math.Max(1, (int)Math.Round(w * beside));
+            for (int t = middle - 2; t >= 0; t -= step) for (int b = middle + 2; b <= n; b += step)
+            {
+                int h = b - t;
+                double asideY = Math.Abs((t + b) / 2.0 - middle) / h;
+                if (asideY > 0.42 || h > n * 0.95 || w > h * 3.5 || h > w * 3.5) continue;
+                int iy = Math.Max(1, (int)Math.Round(h * within)), cy = (int)Math.Round(h * corners), oy = Math.Max(1, (int)Math.Round(h * beside));
+                double Part(double differs) => 1 / Math.Pow(Math.Max(differs, 0.01), 2); // the worst side says most
+                double sides = Part(Differ(l, l + ix, t + cy, b - cy, Math.Max(0, l - ox), l, t + cy, b - cy)) + Part(Differ(r - ix, r, t + cy, b - cy, r, Math.Min(n, r + ox), t + cy, b - cy))
+                    + Part(Differ(l + cx, r - cx, t, t + iy, l + cx, r - cx, Math.Max(0, t - oy), t)) + Part(Differ(l + cx, r - cx, b - iy, b, l + cx, r - cx, b, Math.Min(n, b + oy)));
+                double fits = Math.Sqrt(4 / sides) * Math.Pow(w * h / (double)(n * n), larger) * Math.Exp(-asideX * asideX - asideY * asideY);
+                if (fits > most) (most, box) = (fits, (l, r, t, b));
+            }
+        }
+        if (most < 0.02) return usual; // everything looks the same here
+        double wideness = (box.R - box.L) * cell, height = (box.B - box.T) * cell, least = Math.Max(wideness, height) / 3.5;
+        return new(x - reach + (box.L + box.R) / 2.0 * cell, y - reach + (box.T + box.B) / 2.0 * cell, Math.Max(wideness, least), Math.Max(height, least));
+    }
+}
+
+/// <summary>
+/// Sorts colours into kinds. The steps are finer where it is dark: at night a black car, the trees and the sky lie close together,
+/// and in equal steps they would all be of one kind.
+/// </summary>
+static class Tone
+{
+    const int Steps = 8;
+    public const int Kinds = Steps * Steps * Steps;
+    static readonly byte[] Step = [.. Enumerable.Range(0, 256).Select(v => (byte)Math.Min(Steps - 1, Steps * Math.Pow(v / 256.0, 0.5)))];
+    public static int Of(double r, double g, double b) => (Step[(int)r] * Steps + Step[(int)g]) * Steps + Step[(int)b];
 }
 
 /// <summary>Which colours belong to the thing, and which to what is around it.</summary>
@@ -477,6 +609,7 @@ sealed class Colours
 
     public Func<double, double, double, double>? Own => Tell ? (r, g, b) => _share[Bin(Math.Clamp(r, 0, 255), Math.Clamp(g, 0, 255), Math.Clamp(b, 0, 255))] : null;
 
+    // Equal steps: finer ones in the dark leave too few for bright cars, and then it takes up with another one.
     static int Bin(double r, double g, double b) => (int)r >> 5 << 6 | (int)g >> 5 << 3 | (int)b >> 5;
 
     public void Learn(double[] rgb, double rate)

@@ -12,5 +12,6 @@ Phone as a camera for Roblox freecam. PC program (C#, WPF), Android app (Kotlin,
 - The game's own pitch is unknown and stops at 90 degrees: `PitchKeeper` pushes to the ground first and models the rest. Never send pitch as plain differences.
 - No Unity, no browser or HTTPS, no code copied from other projects, no keyboard or mouse hooks.
 - Following an object runs on the PC (`ObjectTracker`, `FollowControl`, `ObjectFollower`); meanwhile the phone's yaw and pitch stand still. In doubt it loses the object; it must never move on to another one. Try changes with `--track-dry` and look at "on something else".
+- How late a game shows its pictures differs from PC to PC and must be measured (`Lateness`), never assumed: wrong by 0.1 s, the camera swings round and round a thing that stands still. The test game shows them at once, so also try hidden delays (`--track-dry` does).
 - `TestBench --check`, `--track`, `--gate` and `--serve` open a test game and move the real mouse (`--track-dry` and `--scan-dry` do not): tell the user first. Never send input to the user's own Roblox without asking.
 - The signing key lives outside the project (`slopcam.key` in `android/local.properties`). Never print or upload it.
