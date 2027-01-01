@@ -706,7 +706,6 @@ class CoreTest {
         assertEquals(Tier.LOW, DeviceCheck(2.0, 8)); assertEquals(Tier.LOW, DeviceCheck(12.0, 8, hardware = false))
         assertEquals(Tier.MID, DeviceCheck(4.0, 8)); assertEquals(Tier.HIGH, DeviceCheck(8.0, 8)); assertEquals(Tier.HIGH, DeviceCheck(5.6, 8, rated = 33))
         assertEquals("never more than the decoder can do", Quality.BALANCED, Device(true, true, true, Tier.HIGH, Quality.BALANCED).fitting)
-        assertEquals("ultra is only ever chosen by hand", Quality.SHARP, Device(true, true, true, Tier.HIGH, Quality.ULTRA).fitting)
     }
     private fun DeviceCheck(gb: Double, cores: Int, hardware: Boolean = true, rated: Int = 0) = Device.tierOf(gb, cores, false, hardware, rated)
 

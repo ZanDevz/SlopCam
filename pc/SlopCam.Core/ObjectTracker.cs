@@ -1,29 +1,7 @@
 namespace SlopCam.Core;
 
 /// <summary>A small picture of the game: 4 bytes for each point, blue first.</summary>
-/// <param name="Tall">Height of the game's whole view in the same pixels; 0 if this is all of it.</param>
-public readonly record struct Shot(byte[] Pixels, int Width, int Height, int Tall = 0)
-{
-    /// <summary>The middle of it, 16 wide and 9 high, for <see cref="ViewTurn"/>.</summary>
-    internal ViewTurn.Grey Grey()
-    {
-        const int w = ViewTurn.FullW, h = ViewTurn.FullH;
-        double scale = (double)Width / w, top = (Height - h * scale) / 2;
-        var small = new byte[w * h * 4];
-        int n = Math.Max(1, (int)scale);
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++)
-                for (int c = 0; c < 3; c++)
-                {
-                    int sum = 0, left = (int)(x * scale), upper = (int)(top + y * scale);
-                    for (int v = 0; v < n; v++) for (int u = 0; u < n; u++) sum += Pixels[((upper + v) * Width + left + u) * 4 + c];
-                    small[(y * w + x) * 4 + c] = (byte)(sum / (n * n));
-                }
-        return new(small);
-    }
-    /// <summary>Degrees from top to bottom of that, at the game's usual 70.</summary>
-    internal double GreyFov => 2 * Math.Atan(Math.Tan(35 * Math.PI / 180) * Width * 9 / 16 / (Tall > 0 ? Tall : Height)) * 180 / Math.PI;
-}
+public readonly record struct Shot(byte[] Pixels, int Width, int Height);
 
 /// <summary>Something in a picture: its middle and size, in points.</summary>
 public readonly record struct Spot(double X, double Y, double W, double H);

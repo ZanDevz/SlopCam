@@ -31,11 +31,8 @@ public sealed class ViewTurn
 
     /// <param name="fov">Degrees from top to bottom.</param>
     /// <param name="aspect">Width of the game's view by its height.</param>
-    /// <returns>
-    /// Degrees to the right, up and clockwise, along the camera's own directions, or null if the pictures do not tell: too dark,
-    /// too different, or the camera flew.
-    /// </returns>
-    public static (double Yaw, double Pitch, double Roll)? Between(Grey before, Grey after, double fov, double aspect)
+    /// <returns>Degrees to the right and up, or null if the pictures do not tell: too dark, too different, or the camera flew.</returns>
+    public static (double Yaw, double Pitch)? Between(Grey before, Grey after, double fov, double aspect)
     {
         double high = Math.Tan(fov * Math.PI / 360), wide = high * aspect;
         var turn = new double[3];
@@ -43,7 +40,7 @@ public sealed class ViewTurn
         if (!Fit(before.Fine, after.Fine, W, H, wide, high, turn, out double still, out double left)) return null;
         // What the turn does not explain must be little, compared to what changed. Two pictures that are the same say that nothing turned.
         if (left > 0.5 * still + 2) return null;
-        return (turn[0] * 180 / Math.PI, turn[1] * 180 / Math.PI, turn[2] * 180 / Math.PI);
+        return (turn[0] * 180 / Math.PI, turn[1] * 180 / Math.PI);
     }
 
     /// <param name="turn">Yaw, pitch and roll in radians: the first guess, and then the answer.</param>

@@ -42,23 +42,12 @@ public sealed class GameForm : Form
     public bool Springy;
     // Games differ in what their freecam is switched on with and what it can do.
     public Keys Toggle = Keys.P;
-    public bool HidesPointer = true, Tilts = true, DoubleTapLevels = true, ShiftSlows = true, ShiftStops, ArrowsSpeedUp = true;
-    /// <summary>What Shift leaves of the speed.</summary>
-    public double Shifted = 0.25;
-    /// <summary>The up arrow opens a menu over the view and closes it again.</summary>
-    public bool ArrowsMenu;
-    /// <summary>How stiff turning is, in swings a second; the newest freecam lets everybody set it.</summary>
-    public double Stiff = 1;
-    /// <summary>The same for flying; 0 is without that spring, quick at once.</summary>
-    public double FlyStiff;
-    readonly double[] _gain = new double[3];
+    public bool HidesPointer = true, Tilts = true, DoubleTapLevels = true, ShiftSlows = true, ArrowsSpeedUp = true;
     /// <summary>A letter that opens a menu, which covers everything and takes the mouse.</summary>
     public Keys MenuKey = Keys.None;
-    bool _menu, _panel;
-    public bool PanelOpen => _panel;
+    bool _menu;
     double _flies = 1; // how much faster the arrow keys made it
-    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    public double Flies { get => _flies; set => _flies = value; }
+    public double Flies => _flies;
     /// <summary>An ordinary player in the middle of the picture, who the camera turns around. Off: first person.</summary>
     public bool ThirdPerson;
     /// <summary>For the check: somebody has just turned the camera.</summary>
@@ -168,7 +157,6 @@ public sealed class GameForm : Form
             _rollGoal = Roll = _rollSpeed = 0; _flies = 1;
         }
         else if (e.KeyCode == MenuKey && MenuKey != Keys.None) _menu = !_menu;
-        else if (e.KeyCode == Keys.Up && ArrowsMenu && FreecamOn) _panel = !_panel;
         else if (!Tilts || !FreecamOn) { }
         else if (e.KeyCode == Keys.X && !DoubleTapLevels) (_rollGoal, Roll, _rollSpeed) = (0, 0, 0);
         else if (e.KeyCode is Keys.Z or Keys.C && Clock is var now && now != _lastRollPress && !_rollKeys.Contains(e.KeyCode))
@@ -234,7 +222,7 @@ public sealed class GameForm : Form
             _pitchGoal -= _turnY / 2.67 * 0.75 * share;
             for (double left = dt / 1000; left > 0; left -= 0.002)
             {
-                double w = 2 * Math.PI * Stiff;
+                const double w = 2 * Math.PI;
                 double h = Math.Min(left, 0.002);
                 _yawSpeed += (w * w * (_yawGoal - _yaw) - 2 * w * _yawSpeed) * h; _yaw += _yawSpeed * h;
                 _pitchSpeed += (w * w * (_pitchGoal - _pitch) - 2 * w * _pitchSpeed) * h; _pitch += _pitchSpeed * h;
@@ -261,16 +249,11 @@ public sealed class GameForm : Form
             Roll += _rollSpeed * Math.Min(left, 0.002);
         }
         if (ArrowsSpeedUp && FreecamOn) _flies = Math.Clamp(_flies + 0.75 * dt / 1000 * Dir(Keys.Up, Keys.Down), 0.01, 4);
-        double speed = (Down.Contains(Keys.ShiftKey) ? ShiftStops ? 0 : ShiftSlows ? 16 * Shifted : 16 : 16) * _flies, blend = 1 - Math.Exp(-dt / 180);
+        double speed = (Down.Contains(Keys.ShiftKey) && ShiftSlows ? 4 : 16) * _flies, blend = 1 - Math.Exp(-dt / 180);
         double r = _yaw * Math.PI / 180, f = Dir(Keys.W, Keys.S), s = Dir(Keys.D, Keys.A);
-        double gx = (Math.Sin(r) * f + Math.Cos(r) * s) * speed, gz = (Math.Cos(r) * f - Math.Sin(r) * s) * speed, gy = Dir(Keys.E, Keys.Q) * speed;
-        if (FlyStiff > 0)
-        {
-            double w = 2 * Math.PI * FlyStiff, t = dt / 1000, decay = Math.Exp(-w * t);
-            void Spring(ref double v, double goal, int i) { double off = v - goal, k = _gain[i] + w * off; v = goal + (off + k * t) * decay; _gain[i] = (_gain[i] - w * k * t) * decay; }
-            Spring(ref _vx, gx, 0); Spring(ref _vy, gy, 1); Spring(ref _vz, gz, 2);
-        }
-        else { _vx += (gx - _vx) * blend; _vz += (gz - _vz) * blend; _vy += (gy - _vy) * blend; }
+        _vx += ((Math.Sin(r) * f + Math.Cos(r) * s) * speed - _vx) * blend;
+        _vz += ((Math.Cos(r) * f - Math.Sin(r) * s) * speed - _vz) * blend;
+        _vy += (Dir(Keys.E, Keys.Q) * speed - _vy) * blend;
         _x += _vx * dt / 1000; _y = Math.Max(0.5, _y + _vy * dt / 1000); _z += _vz * dt / 1000;
         if (ThirdPerson && !FreecamOn)
         {
@@ -426,7 +409,6 @@ public sealed class GameForm : Form
             }
         }
         g.ResetTransform();
-        if (_panel) { g.FillRectangle(Brushes.Black, w * 0.28f, h * 0.2f, w * 0.17f, h * 0.55f); for (int i = 0; i < 7; i++) g.FillRectangle(Brushes.LightGray, w * 0.29f, h * (0.23f + i * 0.07f), w * (0.08f + 0.01f * i), h * 0.03f); }
         if (_menu) { g.Clear(Color.FromArgb(44, 46, 54)); for (int i = 0; i < 6; i++) g.FillRectangle(Brushes.DimGray, w * 0.3f, h * (0.2f + i * 0.1f), w * 0.4f, h * 0.07f); }
         if (FreecamOn && HidesPointer) return;
         if (_virtual != null) return;

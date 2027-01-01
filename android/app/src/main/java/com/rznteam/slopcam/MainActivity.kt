@@ -1,6 +1,5 @@
 package com.rznteam.slopcam
 
-import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
@@ -31,8 +30,6 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
-import com.google.ar.core.ArCoreApk
-import com.google.ar.core.exceptions.UnavailableException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -40,17 +37,6 @@ import java.io.IOException
 
 class MainActivity : ComponentActivity() {
     private val vm: CamViewModel by viewModels()
-    private val askForCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) vm.toggleWalk() else vm.walkRefused() }
-
-    private fun toggleWalk() {
-        when (vm.walkNeeds()) {
-            null -> vm.toggleWalk()
-            Walk.INSTALL -> try { ArCoreApk.getInstance().requestInstall(this, true) } // Google's own screen asks and installs; afterwards the app looks again
-                catch (_: UnavailableException) { vm.toggleWalk() } catch (_: RuntimeException) { vm.toggleWalk() } // tells that it cannot
-            else -> askForCamera.launch(Manifest.permission.CAMERA)
-        }
-    }
-
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
         enableEdgeToEdge()
@@ -63,8 +49,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             if (!vm.device.decoder) UnsupportedScreen()
             else {
-                if (vm.checking) DeviceScan(vm.device, vm.walk, !vm.checkedBefore, vm::checked)
-                else if (vm.pairing == null) PairingScreen(vm::pair) else Camera()
+                if (vm.pairing == null) PairingScreen(vm::pair) else Camera()
                 vm.offered?.let { p -> AskToPair(p, { vm.offered = null; vm.pair(p) }, { vm.offered = null }) }
             }
         }
@@ -90,13 +75,11 @@ class MainActivity : ComponentActivity() {
         var shot by remember { mutableStateOf<Uri?>(null) }
         val thumbnail by thumbnailOf(vm.lastSaved, 200)
         val ui = CamUi(vm.link, vm.pc, vm.pairing?.name ?: "PC", vm.shownFps, vm.ping, vm.aspect, vm.device, vm.gyroOn, vm.shake, vm.dolly,
-            vm.zoom, vm.photoMode, thumbnail, vm.note, vm.calibrating, vm.transfer, vm.settings, vm.filmed, vm.slow, vm.tracking, vm.scan, vm.traits, vm.look, vm.walk, vm.walkMode)
+            vm.zoom, vm.photoMode, thumbnail, vm.note, vm.calibrating, vm.transfer, vm.settings, vm.filmed, vm.slow, vm.tracking, vm.scan, vm.traits, vm.look)
         val actions = remember {
             object : CamActions {
                 override fun toggleGyro() = vm.toggleGyro()
                 override fun center() = vm.center()
-                override fun toggleWalk() = this@MainActivity.toggleWalk()
-                override fun nextWalkScale() = vm.change(vm.settings.copy(walkScale = WalkScales.firstOrNull { it > vm.settings.walkScale + 0.01f } ?: WalkScales.first()))
                 override fun setShake(shake: Shake) = vm.chooseShake(shake)
                 override fun toggleDolly() = vm.toggleDolly()
                 override fun toggleFreecam() = vm.toggleFreecam()

@@ -38,8 +38,7 @@ struct CameraView: View {
 
             VStack(spacing: 0) {
                 TopBar(model: model) { settingsOpen = true }.frame(height: topBar)
-                if CamModel.walkOffered { ControlModes(model: model) }
-                Message(model: model).padding(.top, 10)
+                Message(model: model).padding(.top, 12)
                 Spacer(minLength: 0)
                 if ready { flying }
                 VStack(spacing: 0) {
@@ -71,8 +70,7 @@ struct CameraView: View {
                 Spacer()
                 VStack(spacing: 10) {
                     if CamModel.trackingOffered { RoundButton(icon: "viewfinder", label: text("track"), on: model.tracking != .off) { model.toggleTracking() } }
-                    // Crouching and standing on tiptoe does the same with the phone.
-                    if model.walkMode { WalkScale(scale: $model.settings.walkScale) } else { Lift(onLift: model.lift) }
+                    Lift(onLift: model.lift)
                 }.opacity(model.armed ? 1 : 0.4)
             }.padding(.horizontal, 12).padding(.bottom, 10).transition(.opacity)
         }
@@ -187,101 +185,6 @@ private struct Grid: View {
 
 // MARK: Bars
 
-/// The two ways to use the app. Where the phone cannot tell where it is in the room, the second one is locked.
-private struct ControlModes: View {
-    @ObservedObject var model: CamModel
-    var body: some View {
-        HStack(spacing: 0) {
-            mode("mode_joystick", icon: "dpad", walking: false)
-            mode("walk", icon: model.walk == .unsupported ? "lock" : "figure.walk", walking: true).opacity(model.walk == .unsupported ? 0.5 : 1)
-        }.padding(3).background(Look.glass, in: Capsule())
-    }
-    private func mode(_ key: String, icon: String, walking: Bool) -> some View {
-        let on = model.walkMode == walking
-        return Button { if !on { Haptic.tick(); model.toggleWalk() } } label: {
-            Label(text(key), systemImage: icon).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                .foregroundColor(on ? .black : .white).frame(width: 112, height: 34).background(on ? Color.white : .clear, in: Capsule())
-        }.accessibilityAddTraits(on ? .isSelected : [])
-    }
-}
-
-/// Whether the phone knows where it is at this moment.
-private struct WalkPill: View {
-    let walk: Walk
-    var body: some View {
-        HStack(spacing: 6) {
-            Circle().fill(walk == .on ? Look.green : walk == .lost ? Look.red : Look.amber).frame(width: 7, height: 7)
-            Text(text(walk == .on ? "walk_tracking" : walk == .lost ? "walk_lost" : walk == .starting ? "walk_starting" : "standby")).font(.system(size: 12, weight: .medium))
-        }.padding(.horizontal, 11).padding(.vertical, 6).background(Look.glass, in: Capsule())
-    }
-}
-
-/// How far the camera goes up and down with the phone; every tap takes the next size.
-private struct WalkScale: View {
-    @Binding var scale: Double
-    private static let sizes = [0.5, 1, 1.5, 2, 3]
-    var body: some View {
-        Button { Haptic.tick(); scale = Self.sizes.first { $0 > scale + 0.01 } ?? Self.sizes[0] } label: {
-            VStack(spacing: 1) {
-                Text(scale.truncatingRemainder(dividingBy: 1) < 0.05 ? "\(Int(scale))×" : String(format: "%.1f×", scale)).font(.system(size: 15, weight: .semibold))
-                Text(text("walk_steps")).font(.system(size: 9.5, weight: .medium))
-            }.foregroundColor(.white).frame(width: 50, height: 50).background(Look.glass, in: Circle())
-        }.accessibilityLabel(text("set_walk"))
-    }
-}
-
-/// What this phone can do, before anything else. The first time it waits to be read, afterwards it only flashes by.
-struct DeviceScanView: View {
-    @ObservedObject var model: CamModel
-    var body: some View {
-        let walks = model.walk != .unsupported
-        ScrollView {
-            VStack(spacing: 14) {
-                Text("Device Scan").font(.system(size: 26, weight: .semibold)).padding(.top, 60)
-                Text(UIDevice.current.model).font(.system(size: 14)).foregroundColor(.secondary)
-                VStack(alignment: .leading, spacing: 16) {
-                    found("Gyro", model.hasGyro ? "scan_gyro" : "scan_no_gyro", model.hasGyro)
-                    found("Tilt Sensor", model.hasTilt ? "scan_tilt" : "scan_no_tilt", model.hasTilt)
-                    if CamModel.walkOffered {
-                        found("ARKit", walks ? "scan_arcore" : "scan_no_arcore", walks)
-                        found("LiDAR", WalkTracker.hasLidar ? "scan_lidar" : "scan_no_depth", WalkTracker.hasLidar ? true : nil)
-                    }
-                }.card()
-                VStack(alignment: .leading, spacing: 16) {
-                    found("Joystick", "scan_joystick", true)
-                    if CamModel.walkOffered { found("AR Walk", walks ? "scan_walk" : "scan_walk_locked", walks) }
-                }.card()
-                if !model.checkedBefore {
-                    Button { model.checked() } label: {
-                        Text(text("scan_continue")).font(.system(size: 15, weight: .semibold)).foregroundColor(.black).padding(.horizontal, 20).padding(.vertical, 11).background(Look.amber, in: Capsule())
-                    }
-                }
-            }.padding(.horizontal, 28).frame(maxWidth: .infinity)
-        }
-        .onTapGesture { if model.checkedBefore { model.checked() } }
-        .task {
-            guard model.checkedBefore else { return }
-            try? await Task.sleep(nanoseconds: 1_300_000_000)
-            if model.checking { model.checked() }
-        }
-    }
-    /// One line of it. Nil: neither good nor bad.
-    private func found(_ name: String, _ says: String, _ good: Bool?) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: good == nil ? "minus" : good == true ? "checkmark" : "xmark").font(.system(size: 15, weight: .semibold))
-                .foregroundColor(good == nil ? .secondary : good == true ? Look.green : Look.red).frame(width: 18)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(name).font(.system(size: 15, weight: .semibold))
-                Text(text(says)).font(.system(size: 13)).foregroundColor(.secondary)
-            }
-        }
-    }
-}
-
-private extension View {
-    func card() -> some View { frame(maxWidth: 328, alignment: .leading).padding(16).background(Color(white: 0.11), in: RoundedRectangle(cornerRadius: 20)) }
-}
-
 private struct TopBar: View {
     @ObservedObject var model: CamModel
     let onSettings: () -> Void
@@ -295,7 +198,7 @@ private struct TopBar: View {
             }
             .padding(.horizontal, 11).padding(.vertical, 6).background(Look.glass, in: Capsule())
             Spacer(minLength: 4)
-            if model.walkMode { WalkPill(walk: model.walk) } else { GyroSwitch(model: model) }
+            GyroSwitch(model: model)
             Spacer(minLength: 4)
             HStack(spacing: 0) {
                 // The outline of the picture; every tap takes the next one.
@@ -340,10 +243,6 @@ private struct Message: View {
         case .calibrated: "note_calibrated"
         case .calibrationFailed: "note_calibration_failed"
         case .trackLost: "note_track_lost"
-        case .walkOn: "note_walk_on"
-        case .walkLost: "note_walk_lost"
-        case .walkFailed: "note_walk_failed"
-        case .noWalk: "note_no_walk"
         case nil: nil
         }
     }

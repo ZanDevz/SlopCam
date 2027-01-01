@@ -4,8 +4,6 @@
     <string name="app_name" translatable="false">SlopCam</string>
     <string name="move" translatable="false">Move</string>
     <string name="look" translatable="false">Look</string>
-    <string name="walk" translatable="false">AR Walk</string>
-    <string name="set_walk" translatable="false">Height Scale</string>
     <string name="rise" translatable="false">Up</string>
     <string name="sink" translatable="false">Down</string>
     <string name="zoom" translatable="false">Zoom</string>
@@ -60,6 +58,5 @@
     <string name="clip_small" translatable="false">Small</string>
     <string name="clip_high" translatable="false">High</string>
     <string name="clip_best" translatable="false">Best</string>
-    <string name="ultra" translatable="false">Ultra</string>
     <string name="set_forget" translatable="false">Disconnect PC</string>
 </resources>

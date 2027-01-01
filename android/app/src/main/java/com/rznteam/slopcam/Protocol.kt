@@ -170,7 +170,7 @@ class UdpCipher(key: ByteArray, private val session: Int) {
  * Everything the phone's controls say right now. Angles and zoom are running totals, so lost packets cost nothing.
  * [pose] tells how far the camera leans, which the PC does with the game's own keys if it has them, and how the picture shakes.
  * [speed] is how fast the camera flies, as a share of the game's own speed. The last three are metres that somebody walked
- * with the phone, in all: see [Steps].
+ * with the phone, in all: nobody does at the moment, so they stay 0.
  */
 data class ControlState(
     val epoch: Int = 0, val flags: Int = 0,

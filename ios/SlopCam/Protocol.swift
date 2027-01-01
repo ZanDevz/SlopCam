@@ -118,7 +118,7 @@ struct ControlState {
     var zoom: Float = 0
     var pose = Pose() // its angle leans the game's camera where that works; the rest is done to the picture
     var speed: Float = 1 // how fast to fly, as a share of the game's own speed
-    var walkRight: Float = 0, walkUp: Float = 0, walkAhead: Float = 0 // metres walked with the phone, in all; see Steps
+    var walkRight: Float = 0, walkUp: Float = 0, walkAhead: Float = 0 // metres walked with the phone, in all; nobody does at the moment
 
     var bytes: Data {
         var d = Data([epoch])

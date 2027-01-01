@@ -1,14 +1,11 @@
 # Arsip: AR Walk (jongkok dan jinjit membawa HP)
 
-AR Walk disimpan dulu sejak versi 2.6.1, bersama [Track](ARSIP-TRACK.md), karena masih banyak bug. Tombolnya disembunyikan, tetapi semua kode dan tesnya tetap ada. Yang tersisa di aplikasi adalah mode Joystick.
+AR Walk tidak ada lagi di aplikasi sejak versi 2.7.0. Versi itu kembali ke kode 2.3.0 karena gyro dan Slow-nya lebih halus, lalu ARCore (Android) dan ARKit (iPhone) dikeluarkan. Yang tersisa adalah joystick dan gyro.
 
-## Menyalakannya lagi
+## Di mana kodenya
 
-- Android: `CamViewModel.WALKING = true`
-- iPhone: `CamModel.walkOffered = true`
-- Keterangan izin kamera (`pair_permission`, dan `NSCameraUsageDescription` di iPhone) harus menyebut AR Walk lagi, karena saat itu kamera juga dipakai untuk mengetahui posisi HP.
-
-Program PC dan protokolnya tidak perlu diubah. Kodenya ada di `WalkTracker.kt`, `WalkTracker.swift`, dan `WalkKeeper.cs`.
+- Versi terakhirnya ada di tag `v2.6.1`: `WalkTracker.kt`, `WalkTracker.swift`, dan `WalkKeeper.cs`.
+- Protokolnya tidak berubah: HP sekarang mengirim 0 di `walkRight`, `walkUp`, dan `walkAhead`.
 
 ## Yang sudah diketahui
 

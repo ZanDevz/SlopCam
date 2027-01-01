@@ -4,29 +4,11 @@ namespace SlopCam.Core;
 /// <param name="Toggle">The letter that, together with Shift, turns it on and off. Null: the user did it some other way.</param>
 /// <param name="TiltRate">Degrees per second that Z and C tilt the game's own camera; 0 if they do not.</param>
 /// <param name="Level">How a tilted camera gets level again at once.</param>
-/// <param name="SlowBy">What is left of the speed while Shift is held; 1 if Shift is not to be used, because it was not seen to slow it down.</param>
+/// <param name="SlowBy">What is left of the speed while Shift is held; 1 if Shift does not slow it down.</param>
 /// <param name="Faster">Whether the arrow keys make it fly faster, up to four times.</param>
 public sealed record GameTraits(Key? Toggle = Key.P, double TiltRate = 0, LevelBy Level = LevelBy.Turning, double SlowBy = 1, bool Faster = false)
 {
-    /// <summary>
-    /// The newest freecam has a menu in which everybody can set how fast it is and how stiff. So neither is the same everywhere.
-    /// Stiffness of turning and flying in swings a second, and degrees for each count of the mouse; as measured, or as it comes.
-    /// </summary>
-    public double TurnStiff { get; init; } = 1;
-    public double FlyStiff { get; init; } = WalkKeeper.UsualStiff;
-    public double TurnBy { get; init; } = 1 / Tuning.Newest.CountsPerDegree;
-    /// <summary>How fast it flew when it was tried out, where 1 is how Roblox's own comes. The arrow keys add and take away the same from any speed.</summary>
-    public double Flies { get; init; } = 1;
-    /// <summary>It has arrow keys that make it faster, like Roblox's older one, but turns unlike it: somebody's own, and nobody knows whether it stops straight up.</summary>
-    public bool Custom { get; init; }
-    /// <summary>How the newest freecam turns here.</summary>
-    public Tuning Turning => Tuning.Newest with { CountsPerDegree = 1 / TurnBy, LagSeconds = 1 / (Math.PI * TurnStiff) };
     public bool Tilts => TiltRate != 0;
-    /// <summary>
-    /// Roblox's newest freecam: a double tap levels it, and the arrow keys open its menu. It does not stop straight up and
-    /// straight down, but goes on until it is upside down, so it must never be pushed against an end.
-    /// </summary>
-    public bool Newest => Tilts && Level == LevelBy.DoubleTap && (!Faster || Custom);
 }
 
 public enum LevelBy { Turning, DoubleTap, KeyX }
@@ -56,7 +38,6 @@ public sealed class GameScan(Func<Shot?> look, IInputSink sink, Func<double>? cl
 
     double Now => clock?.Invoke() ?? Environment.TickCount64;
     Task Wait(int ms, CancellationToken ct) => wait?.Invoke(ms, ct) ?? Task.Delay(ms, ct);
-    const int Arrow = 1350; // ms for which an arrow key is held: that much adds 1 to the speed
     const int Counts = 26; // about 10 degrees at 60 pictures a second
 
     Shot? Look() => look();
@@ -67,7 +48,7 @@ public sealed class GameScan(Func<Shot?> look, IInputSink sink, Func<double>? cl
     {
         if (!game.Focused || game.ClientArea() is not { } a || a.Width < 300 || a.Height < 300) return null;
         int side = Math.Min(Math.Min(a.Width, a.Height), 1200);
-        return ScreenPixels.Grab(a.X + (a.Width - side) / 2, a.Y + (a.Height - side) / 2, side, side) is { } p ? new Shot(p, side, side, a.Height) : null;
+        return ScreenPixels.Grab(a.X + (a.Width - side) / 2, a.Y + (a.Height - side) / 2, side, side) is { } p ? new Shot(p, side, side) : null;
     }
 
     /// <returns>Null if it cannot be told, because the game went out of sight.</returns>
@@ -191,140 +172,7 @@ public sealed class GameScan(Func<Shot?> look, IInputSink sink, Func<double>? cl
         finally { foreach (var k in keys.Reverse()) sink.Key(k, false); }
     }
 
-    /// <summary>Waits until the view stands still. How long that takes depends on how stiff the freecam is set.</summary>
-    async Task RestAsync(CancellationToken ct)
-    {
-        await Wait(300, ct);
-        var before = Look();
-        for (int i = 0; i < 12; i++)
-        {
-            await Wait(150, ct);
-            var now = Look();
-            if (before is not { } b || now is not { } n || Sway.Between(b, n) is not { } s || Math.Abs(s.X) + Math.Abs(s.Y) < 0.0016) return;
-            before = now;
-        }
-    }
-
-    /// <summary>
-    /// The same after flying. Where the spring is soft, a push with the slow key starts so gently that one look at it would take it
-    /// for standing still, so this one waits for three in a row.
-    /// </summary>
-    async Task LandAsync(CancellationToken ct)
-    {
-        await Wait(300, ct);
-        var before = new Queue<Shot?>([Look()]);
-        for (int i = 0; i < 26; i++)
-        {
-            await Wait(150, ct);
-            var now = Look();
-            if (before.Count == 3 && (before.Peek() is not { } b || now is not { } n || Sway.Between(b, n) is not { } s || Math.Abs(s.X) + Math.Abs(s.Y) < 0.0022)) return;
-            before.Enqueue(now);
-            if (before.Count > 3) before.Dequeue();
-        }
-    }
-
-    /// <summary>
-    /// How stiff the newest freecam is set, and how fast it turns: a nudge to the side and back, watched closely. The way back
-    /// is measured as well, and both must agree.
-    /// </summary>
-    async Task<GameTraits> StiffnessAsync(GameTraits t, int push, CancellationToken ct)
-    {
-        const int counts = 32; // 12 degrees as it comes
-        var found = new List<(double Stiff, double By)>();
-        sink.RightButton(true);
-        try
-        {
-            await Wait(80, ct);
-            foreach (int way in new[] { counts, -counts })
-            {
-                if (Look() is not { } shot) return t;
-                var last = shot.Grey(); double began = Now, yaw = 0;
-                var seen = new List<(double At, double Yaw)>();
-                sink.MoveMouse(way, 0);
-                while (Now - began < 1700)
-                {
-                    await Wait(28, ct);
-                    double at = Now - began;
-                    if (Look() is not { } next) return t;
-                    var grey = next.Grey();
-                    if (ViewTurn.Between(last, grey, shot.GreyFov, 16 / 9.0) is not { } turn) { seen.Clear(); break; }
-                    last = grey; yaw += turn.Yaw;
-                    seen.Add((at / 1000, yaw));
-                }
-                if (seen.Count > 12 && Fit(seen) is { } f) found.Add((f.Stiff, f.All / way));
-            }
-        }
-        finally { sink.RightButton(false); }
-        // The same for flying: a push to the side and one back.
-        await LandAsync(ct); // a view that still turns looks like flying
-        var flies = new List<double>();
-        foreach (var key in new[] { Key.D, Key.A })
-        {
-            if (Look() is not { } from) return t;
-            var seen = new List<(double At, double Way)>();
-            double began = Now, let = 0;
-            sink.Key(key, true);
-            try
-            {
-                while (Now - began < 2200)
-                {
-                    await Wait(45, ct);
-                    if (let == 0 && Now - began >= push) { let = (Now - began) / 1000; sink.Key(key, false); }
-                    double at = (Now - began) / 1000;
-                    if (Look() is { } next && Sway.Between(from, next) is { } s) seen.Add((at, s.X)); // somebody may run through the picture
-                    if (let > 0 && at > 1 && seen.Count > 12 && Math.Abs(seen[^1].Way - seen[^8].Way) < 0.001) break; // it stands still again
-                }
-            }
-            finally { if (let == 0) sink.Key(key, false); }
-            await LandAsync(ct);
-            if (seen.Count > 12 && Math.Abs(seen[^1].Way) is > 0.02 and < 0.3 && FitPush(seen, let) is { } hz) flies.Add(hz);
-        }
-        Log += "; flies " + string.Join(' ', flies.Select(f => $"{f:0.00} Hz"));
-        if (flies.Count == 2 && Math.Abs(Math.Log(flies[0] / flies[1])) < 0.5) t = t with { FlyStiff = Math.Clamp(Math.Sqrt(flies[0] * flies[1]), 0.25, 6) };
-        Log += "; turns " + string.Join(' ', found.Select(f => $"{f.Stiff:0.00} Hz {f.By:0.000}"));
-        if (found.Count < 2 || Math.Abs(Math.Log(found[0].Stiff / found[1].Stiff)) > 0.35 || Math.Abs(found[0].By / found[1].By - 1) > 0.2) return t;
-        double by = (found[0].By + found[1].By) / 2;
-        if (by is < 0.02 or > 4) return t;
-        if (Math.Abs(by * Tuning.Newest.CountsPerDegree - 1) < 0.05) by = 1 / Tuning.Newest.CountsPerDegree; // as it comes
-        return t with { TurnStiff = Math.Sqrt(found[0].Stiff * found[1].Stiff), TurnBy = by };
-    }
-
-    /// <summary>The spring that explains best how the view came to where it came. Null if none does.</summary>
-    /// <param name="seen">Seconds since the nudge, and degrees.</param>
-    public static (double Stiff, double All)? Fit(IReadOnlyList<(double At, double Yaw)> seen)
-    {
-        double best = double.MaxValue, stiff = 0, all = 0, size = seen.Sum(s => s.Yaw * s.Yaw);
-        for (double hz = 0.2; hz < 8; hz *= 1.04)
-            for (double late = 0; late < 0.13; late += 0.01)
-            {
-                double w = 2 * Math.PI * hz, xx = 0, xy = 0;
-                double At(double t) => t <= late ? 0 : 1 - (1 + w * (t - late)) * Math.Exp(-w * (t - late));
-                foreach (var (at, yaw) in seen) { double x = At(at); xx += x * x; xy += x * yaw; }
-                if (xx < 1e-6) continue;
-                double far = xy / xx, off = size - far * xy;
-                if (off < best) (best, stiff, all) = (off, hz, far);
-            }
-        return size > 1 && best < 0.01 * size ? (stiff, all) : null;
-    }
-
-    /// <summary>The same for a key that was held for <paramref name="held"/> seconds: how stiff the spring of the speed is.</summary>
-    public static double? FitPush(IReadOnlyList<(double At, double Way)> seen, double held)
-    {
-        double best = double.MaxValue, stiff = 0, size = seen.Sum(s => s.Way * s.Way);
-        for (double hz = 0.2; hz < 8; hz *= 1.05)
-            for (double late = 0; late < 0.13; late += 0.01)
-            {
-                double w = 2 * Math.PI * hz, xx = 0, xy = 0;
-                double Gone(double t) => t <= 0 ? 0 : t - 2 / w + (t + 2 / w) * Math.Exp(-w * t);
-                foreach (var (at, way) in seen) { double x = Gone(at - late) - Gone(at - late - held); xx += x * x; xy += x * way; }
-                if (xx < 1e-9) continue;
-                double off = size - xy * xy / xx;
-                if (off < best) (best, stiff) = (off, hz);
-            }
-        return best < 0.03 * size ? stiff : null;
-    }
-
-    /// <summary>Tries what this freecam can do. It must be on and at rest. Takes about fifteen seconds.</summary>
+    /// <summary>Tries what this freecam can do. It must be on and at rest. Takes about seven seconds.</summary>
     /// <param name="part">Told how far it is, from 0 to 1.</param>
     public async Task<GameTraits> TraitsAsync(Key? toggle, Action<double> part, CancellationToken ct)
     {
@@ -375,16 +223,14 @@ public sealed class GameScan(Func<Shot?> look, IInputSink sink, Func<double>? cl
         // Flying: a short push there and the same one back end where they began, unless one of them was slower or faster. How far
         // a push goes is hard to tell among things near and far, but whether everything is back in its place is not.
         int push = 110;
-        async Task Push(params Key[] keys) { await HoldAsync(push, ct, keys); await LandAsync(ct); }
+        async Task Push(params Key[] keys) { await HoldAsync(push, ct, keys); await Wait(600, ct); }
         static double? Far(Shot? a, Shot? b) => a is { } from && b is { } to && Sway.Between(from, to) is { } s ? Math.Sqrt(s.X * s.X + s.Y * s.Y) : null;
         var here = Look();
         await Push(Key.D);
         double? usual = Far(here, Look());
-        // Far away from everything, or so close that it rushes by.
-        foreach (int other in usual switch { null => [50, 240], > 0.25 => [50], < 0.015 => [480], < 0.06 => [240], _ => Array.Empty<int>() })
+        if (usual is null or > 0.25 or < 0.06)
         {
-            if (push != 110 && usual is > 0.02) break;
-            push = other;
+            push = usual is < 0.06 ? 240 : 50; // far away from everything, or so close that it rushes by
             await Push(Key.A); // it is not quite back now, which does not matter
             here = Look();
             await Push(Key.D);
@@ -392,75 +238,29 @@ public sealed class GameScan(Func<Shot?> look, IInputSink sink, Func<double>? cl
         }
         Log += $"; push {usual:0.000}";
         bool seen = usual is > 0.02;
-        // Where the view is now, counted in pushes of the kind that led away from there: 0 is back in its place, and less is beyond it.
-        var (wentX, wentY) = here is { } h0 && Look() is { } h1 && Sway.Between(h0, h1) is { } went ? (went.X, went.Y) : (0, 0);
-        double? At(Shot? from) => seen && from is { } a && Look() is { } b && Sway.Between(a, b) is { } s
-            && wentX * wentX + wentY * wentY is var whole && Math.Abs(s.X * wentY - s.Y * wentX) < 0.5 * whole ? (s.X * wentX + s.Y * wentY) / whole : null; // not aside: that is something else which looks alike
-        // The same way back with Shift, and then three times as far. Roblox's own leaves a quarter of the speed, which brings it
-        // back just then, but not every game leaves the same. Both must say the same, or Shift stays out of it: in some games
-        // it does something else, and holding it might even keep the camera from moving at all.
-        await HoldAsync(push - 40, ct, Key.Shift, Key.A); // the second key is down for 40 ms before it begins to count
-        await LandAsync(ct);
-        double? left = At(here);
-        Log += $" slow {left:0.00}";
-        if (!(Math.Abs(left ?? 9) < 0.15)) // else it is back at once, and Shift does nothing
-        {
-            await HoldAsync(3 * push - 40, ct, Key.Shift, Key.A);
-            await LandAsync(ct);
-            double? then = At(here);
-            Log += $" {then:0.00}";
-            if (Math.Abs(then ?? 9) < 0.15) t = t with { SlowBy = 0.25 };
-            else if (left is { } one && then is { } four && (1 - four) / 4 is var far && Math.Abs(1 - one - far) < 0.31 && (1 - one + far) / 2 is var share && share is > 0.12 and < 0.75)
-                t = t with { SlowBy = Math.Round(share, 2) };
-            Log += $" so {t.SlowBy:0.00}";
-            if (then is { } off && Math.Abs(off) is > 0.15 and < 4) { await HoldAsync((int)(push * Math.Abs(off)), ct, off > 0 ? Key.A : Key.D); await LandAsync(ct); }
-        }
+        bool Back(double? far) => far is { } f && f < Math.Max(0.012, 0.33 * Math.Min(usual ?? 0, 0.25));
+        await Push(Key.Shift, Key.A);
+        double? left = Far(here, Look());
+        Log += $" slow {left:0.000}";
+        if (seen) t = t with { SlowBy = Back(left) ? 1 : 0.25 };
+        // Too far from everything to tell. One that leans with C and Z comes from Roblox's own, where Shift slows it down.
+        else if (t.TiltRate != 0) t = t with { SlowBy = 0.25 };
         part(0.6);
         if (seen) // or a change could not be told, and it would be left flying fast
         {
             here = Look();
-            await HoldAsync(2 * push, ct, Key.D);
-            await LandAsync(ct);
-            await HoldAsync(Arrow, ct, Key.Up); // doubles the speed
-            part(0.8);
-            await Push(Key.A); // so this is the whole way back, and only half of it if the arrow key did nothing
-            left = At(here);
-            Log += $" fast {left:0.00}";
-            if (!(Math.Abs((left ?? 9) - 1) < 0.3) && !(Math.Abs(left ?? 9) < 0.15))
-            {
-                // In Roblox's newest freecam the arrow keys open a menu, drawn over the view. Without it there is more to see.
-                await HoldAsync(45, ct, Key.Up);
-                await RestAsync(ct);
-                left = At(here) ?? left;
-                Log += $" {left:0.00}";
-            }
-            else if (left > 0.5) await HoldAsync(45, ct, Key.Up); // closes that menu, if there was one
-            t = t with { Faster = left is > -0.85 and < 0.3 };
-            if (t.Faster && left is > 0.12) t = t with { Flies = 1 / (1 - left.Value) };
-            if (left is >= 0.3 and < 1.25 || (left is null && usual is > 0.1)) await SlowerAsync();
-            else if (t.Faster || left is null or < 0.5 or > 1.5) await HoldAsync(Arrow, ct, Key.Down); // also in doubt, or it would be left flying fast
-            if (!t.Faster) await Push(Key.A);
-        }
-        // Somebody may have made it faster already, and then the arrow key adds little to that, or nothing at the very end (4). Taking
-        // away three times as much shows it: what flew twice as fast or less then stands nearly still, and the fastest keeps a quarter.
-        async Task SlowerAsync()
-        {
-            bool most = left > 0.8; // nothing could be added: it was at the very end
-            await HoldAsync(3 * Arrow, ct, Key.Down);
-            var from = Look();
             await Push(Key.D);
-            double? less = from is { } a && Look() is { } b && Sway.Between(a, b) is { } s ? (s.X * wentX + s.Y * wentY) / (wentX * wentX + wentY * wentY) : null;
-            Log += $" slower {less:0.00}";
-            await HoldAsync(2 * Arrow, ct, Key.Up);
-            if (less is > -0.2 and < 0.62) t = t with { Faster = true, Flies = 2 * Arrow * 0.00075 + (most ? 0.96 : Math.Clamp(3.4 * less.Value, 0.01, 0.96)) };
-            else await HoldAsync(45, ct, Key.Up); // the menu again, if there is one
-        }
-        if (t.Tilts && t.Level == LevelBy.DoubleTap)
-        {
-            var turns = await StiffnessAsync(t, usual is > 0.02 ? (int)Math.Clamp(push * 0.11 / usual.Value, 90, 400) : 220, ct);
-            // Roblox's older one turns with one swing a second. What is much softer, and still has its arrow keys, was made by somebody
-            // else. Not what seems stiffer: that is how it looks when little can be seen.
-            t = !t.Faster || turns.TurnStiff < 0.74 ? turns with { Custom = t.Faster } : t with { FlyStiff = turns.FlyStiff };
+            await HoldAsync(1350, ct, Key.Up); // doubles the speed
+            part(0.8);
+            await Push(Key.A);
+            left = Far(here, Look());
+            Log += $" fast {left:0.000}";
+            if (!Back(left))
+            {
+                t = t with { Faster = true };
+                await HoldAsync(1350, ct, Key.Down);
+            }
+            else await HoldAsync(45, ct, Key.Up); // in Roblox's newest freecam it opened a menu; this closes it
         }
         part(1);
         return t;

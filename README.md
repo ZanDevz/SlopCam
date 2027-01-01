@@ -4,31 +4,29 @@
 
 [English](README.en.md)
 
-| Sebelum freecam | Live | Foto dan filter | Efek |
-| --- | --- | --- | --- |
-| ![](docs/images/freecam.png) | ![](docs/images/live.png) | ![](docs/images/photo.png) | ![](docs/images/effects.png) |
+| Sebelum freecam | Live | Melacak benda | Foto dan filter | Efek |
+| --- | --- | --- | --- | --- |
+| ![](docs/images/freecam.png) | ![](docs/images/live.png) | ![](docs/images/tracking.png) | ![](docs/images/photo.png) | ![](docs/images/effects.png) |
 
 *Tampilan aplikasi Android. Gambar di dalamnya dari game contoh milik proyek ini. Lihat juga [pencarian freecam](docs/images/scan.png), [bentuk kotak](docs/images/square.png), [horizontal](docs/images/horizontal.png), dan [pengaturan](docs/images/settings.png).*
 
 - Aplikasi sungguhan di PC dan HP, tanpa browser dan tanpa HTTPS
-- **Scan dulu, baru freecam**: SlopCam mencoba tombol yang biasa dipakai game (Shift+P, Shift+Z, Shift+X, dan lainnya), lalu mengecek apakah freecam-nya bisa miring, terbang lebih cepat atau pelan, dan seberapa lembut geraknya. Itu butuh sekitar 15 detik, sekali tiap game dibuka. Freecam-nya kamu nyalakan sendiri? Tekan **Sudah menyala**, dan SlopCam memeriksanya dengan menggoyang kamera sedikit
+- **Scan dulu, baru freecam**: SlopCam mencoba tombol yang biasa dipakai game (Shift+P, Shift+Z, Shift+X, dan lainnya), lalu mengecek apakah freecam-nya bisa miring dan terbang lebih cepat. Freecam-nya kamu nyalakan sendiri? Tekan **Sudah menyala**, dan SlopCam memeriksanya dengan menggoyang kamera sedikit
 - Kontrol baru terbuka setelah freecam menyala, jadi kursor dan pemainmu tidak pernah bergerak sendiri
-- **Device Scan** saat aplikasi dibuka: memeriksa gyro dan sensor miring di HP-mu
 - **Satu joystick** untuk bergerak jauh; arah pandang dari HP-mu sendiri. Kalau gyro mati, muncul joystick kedua untuk memutar kamera
 - **Gyro**: HP tegak berarti kamera lurus ke depan, seperti kamera sungguhan. Tombol **Gyro On/Off** ada di atas. Tanpa gyro pun semuanya bisa dipakai
 - **Tilt**: miringkan HP, dan kamera game ikut miring, sampai terbalik sekalipun. Kalau freecam game itu tidak bisa miring, SlopCam memiringkan gambarnya
-- **Center**: kamera kembali lurus ke cakrawala
+- **Center**: kamera kembali lurus ke cakrawala. Ia menunduk ke tanah sebentar dulu, karena hanya di situ arahnya pasti
 - **Stabilizer**: getaran tangan tidak ikut terlihat
-- **Slow**: terbang dan memutar kamera jadi pelan. Kecepatan biasa dan pelannya bisa diatur sendiri
+- **Slow**: terbang dan memutar kamera pelan, seperti Shift di freecam. Kecepatan biasa dan pelannya bisa diatur sendiri
 - **Foto** dengan sembilan filter: Vivid, Dramatic, Mono, Silvertone, Noir, dan lainnya. Hasilnya dikirim ke galeri HP
 - Zoom halus dari .5× sampai 5×: ketuk lensa, geser roda zoom, atau cubit. Zoom dari mouse PC ikut tampil di HP
 - Efek getaran: **Handheld**, **Walk** (hanya saat bergerak), dan **Car**, ditambah **Dolly zoom**
 - **Daftar HP di PC**: nama dan alamat IP setiap HP yang pernah memindai kode. Tekan **Remove**, dan HP itu tidak bisa menyambung lagi sampai memindai kode baru
 - Bentuk gambar: vertikal, horizontal, kotak, atau Auto yang mengikuti jendela Roblox di PC
-- **Ultra** di Live Quality dan Photo Quality: setajam gambar game di PC. Selama freecam menyala, jendela Roblox dibuat tegak dan setinggi layar, lalu ukurannya dikembalikan. Di layar 1440p potongan tegaknya jadi sekitar 765×1360 piksel; dari jendela biasa 1464×927 hanya 521×927
 - Untuk HP biasa sampai kencang: **Auto** memilih kualitas yang sanggup diputar HP-mu. Fitur yang tidak didukung diberi tanda **Device Not Supported**
 
-Begitu freecam menyala, kamera menoleh ke samping lalu kembali, sekitar satu detik. Itu disengaja: game tidak memberi tahu arah kameranya, jadi SlopCam melihatnya dari gambar. Di freecam lama, kamera menunduk ke tanah sebentar.
+Begitu freecam menyala, kamera menunduk ke tanah sekitar satu detik lalu naik lagi. Itu disengaja: game tidak memberi tahu arah kameranya, jadi SlopCam mencarinya dulu.
 
 ## Status
 
@@ -38,7 +36,7 @@ Begitu freecam menyala, kamera menoleh ke samping lalu kembali, sekitar satu det
 | Aplikasi Android 10+ | Kode sambungan dan geraknya sudah mengendalikan freecam asli Roblox di Roblox Studio: 55 fps, dan kamera mengikuti gerakan. Jedanya sekarang sekitar 0,17 detik menurut simulasi, supaya gerakannya halus saat fps game naik-turun. Paling pas dengan Maximum Frame Rate 60 di pengaturan Roblox. Di satu HP fisik (Android 16, WiFi 2,4 GHz), gambarnya sekitar 52 fps tanpa crash. **Foto belum dipastikan sampai ke galeri HP fisik.** |
 | Aplikasi iPhone (iOS 16+) | Dibangun oleh GitHub, dan tesnya lulus di simulator. **Belum pernah dicoba di iPhone sungguhan.** Cara memasangnya ada di halaman [Releases](https://github.com/ZanDevz/SlopCam/releases). |
 
-Center dan arah kamera sudah dites dengan freecam terbaru Roblox di Roblox Studio, dengan gerakan HP tiruan. Dua fitur disimpan dulu: mengikuti benda ([Track](docs/ARSIP-TRACK.md)) dan jongkok-jinjit membawa HP ([AR Walk](docs/ARSIP-AR-WALK.md)).
+AR Walk dan fitur mengikuti benda (Track) disimpan dulu; lihat [docs/ARSIP-AR-WALK.md](docs/ARSIP-AR-WALK.md) dan [docs/ARSIP-TRACK.md](docs/ARSIP-TRACK.md).
 
 Encoder AMD dan Intel, dan game milik orang lain, belum diuji. Kalau ada yang tidak beres, buka issue.
 
@@ -113,7 +111,7 @@ dotnet publish pc/SlopCam.App -c Release -r win-x64 --self-contained -p:PublishS
 
 **Aplikasi Android** (Android Studio, atau JDK 17 dan Android SDK saja): buka folder `android`, lalu pilih Build > Generate App Bundles or APKs, atau jalankan `./gradlew :app:assembleRelease`. Tanpa kunci sendiri, APK ditandatangani dengan kunci debug komputermu. Untuk memakai kunci sendiri, tulis `slopcam.key=C\:/lokasi/kunci.properties` di `android/local.properties`; berkas itu berisi `storeFile`, `password`, dan `keyAlias`.
 
-**Aplikasi iPhone** hanya bisa dibangun di macOS. Tanpa Mac, GitHub melakukannya: unduh `SlopCam-unsigned.ipa` dari halaman [Releases](https://github.com/ZanDevz/SlopCam/releases), atau `SlopCam-iOS-unsigned` dari tab **Actions**. Berkas IPA itu belum ditandatangani, jadi pasang dengan [Sideloadly](https://sideloadly.io) atau [AltStore](https://altstore.io) memakai Apple ID-mu sendiri. Dengan Apple ID gratis, pemasangannya harus diperbarui tiap 7 hari. Di Mac:
+**Aplikasi iPhone** hanya bisa dibangun di macOS. Tanpa Mac, GitHub bisa melakukannya: unggah proyek ini ke GitHub, buka tab **Actions**, pilih **iOS**, lalu unduh `SlopCam-iOS-unsigned`. Berkas IPA itu belum ditandatangani, jadi pasang dengan [Sideloadly](https://sideloadly.io) atau [AltStore](https://altstore.io) memakai Apple ID-mu sendiri. Dengan Apple ID gratis, pemasangannya harus diperbarui tiap 7 hari. Di Mac:
 
 ```bash
 brew install xcodegen && cd ios && xcodegen && open SlopCam.xcodeproj

@@ -51,7 +51,7 @@ public class TurnTests(ITestOutputHelper output)
                 var now = were.Peek();
                 if (shown is { } before && now.At - before.At < 0.03) continue;
                 if (shown is { } last && map.WantsTurns)
-                    map.Turned(((now.Yaw - last.Yaw) * Math.Cos(now.Pitch * Math.PI / 180) + random.NextDouble() * 0.1 - 0.05, now.Pitch - last.Pitch + random.NextDouble() * 0.1 - 0.05, -(now.Yaw - last.Yaw) * Math.Sin(now.Pitch * Math.PI / 180) + random.NextDouble() * 0.1 - 0.05), 0.03, true);
+                    map.Turned(((now.Yaw - last.Yaw) * Math.Cos(now.Pitch * Math.PI / 180) + random.NextDouble() * 0.1 - 0.05, now.Pitch - last.Pitch + random.NextDouble() * 0.1 - 0.05), 0.03, true);
                 shown = now;
             }
         }

@@ -4,9 +4,9 @@
 
 [Bahasa Indonesia](README.md)
 
-| Before freecam | Live | Photo and filters | Effects |
-| --- | --- | --- | --- |
-| ![](docs/images/freecam.png) | ![](docs/images/live.png) | ![](docs/images/photo.png) | ![](docs/images/effects.png) |
+| Before freecam | Live | Following an object | Photo and filters | Effects |
+| --- | --- | --- | --- | --- |
+| ![](docs/images/freecam.png) | ![](docs/images/live.png) | ![](docs/images/tracking.png) | ![](docs/images/photo.png) | ![](docs/images/effects.png) |
 
 *The Android app. The picture inside comes from this project's own sample game. See also [finding the freecam](docs/images/scan.png), the [square](docs/images/square.png) and [horizontal](docs/images/horizontal.png) shapes and the [settings](docs/images/settings.png).*
 
@@ -18,11 +18,11 @@
 - **Tilt**: lean the phone and the game's camera leans with it, even upside down. Where a game's freecam cannot, SlopCam leans the picture
 - **Center**: straight and level at once
 - **Stabilizer**: a trembling hand does not show
-- **Slow**: flying, and turning with the joystick become slow. You set both speeds
+- **Slow**: flies slowly, like Shift in the freecam. You set both speeds
+- **Track**: tap a car or player and the camera keeps it in the middle. When something covers it, SlopCam waits and looks for the same one. It does not move on to another
 - **Photos** with nine filters: Vivid, Dramatic, Mono, Silvertone, Noir and more, sent to the phone's gallery
 - Smooth zoom from .5× to 5×: tap a lens, slide the zoom wheel or pinch. Zooming with the PC mouse shows on the phone too
-- **Ultra** under Live Quality and Photo Quality is as sharp as the PC draws the game: while the freecam is on, the Roblox window becomes upright and as tall as the screen, and gets its own size back afterwards
-- Shake effects: **Handheld**, **Walk** (only on the move) and **Car**, plus **Dolly zoom**
+- Shake effects: **Handheld**, **Walk** (only on the move) and **Car**, plus **Impact** and **Dolly zoom**
 - **A list of phones on the PC**, with the name and IP address of each. **Remove** one and it cannot connect again until it scans a new code
 - Picture shape: vertical, horizontal, square, or Auto, which follows the Roblox window on the PC
 - For modest and fast phones: **Auto** picks a quality your phone can play. Anything it cannot do is marked **Device Not Supported**
@@ -37,7 +37,7 @@ When freecam comes on, the camera looks at the ground for about a second and ris
 | Android app (10+) | Its connection and motion code has steered Roblox's own freecam in Roblox Studio: 55 fps, with the camera following the movement. By simulation it is now about 0.17 s behind, which keeps it smooth when the game's frame rate varies. It is most exact with Roblox's Maximum Frame Rate set to 60. On one physical phone (Android 16, 2.4 GHz Wi-Fi) the picture ran at about 52 fps without a crash. **Photos have not been confirmed to reach a physical phone's gallery yet.** |
 | iPhone app (iOS 16+) | Built by GitHub, and its tests pass in the simulator. It has **never been tried on a real iPhone**. Get it from [Releases](https://github.com/ZanDevz/SlopCam/releases). |
 
-Center and the camera's direction have been tested with Roblox's newest freecam in Roblox Studio, with a simulated phone. Two features are put away for now: following an object ([Track](docs/ARSIP-TRACK.md)) and crouching with the phone ([AR Walk](docs/ARSIP-AR-WALK.md)).
+AR Walk and following an object (Track) are put away for now; see [docs/ARSIP-AR-WALK.md](docs/ARSIP-AR-WALK.md) and [docs/ARSIP-TRACK.md](docs/ARSIP-TRACK.md) (Indonesian).
 
 AMD and Intel encoders and other people's games have not been tested. Please open an issue if something is wrong.
 
