@@ -55,12 +55,20 @@ public sealed class GameScan(Func<Shot?> look, IInputSink sink, Func<double>? cl
     public async Task<Nudged?> NudgeAsync(CancellationToken ct)
     {
         Nudged? first = await NudgeOnceAsync(1, ct);
+        // It moved on its own. Perhaps a freecam that somebody has just turned and that still comes to rest: look again then.
+        if (_drove) { await Wait(900, ct); first = await NudgeOnceAsync(1, ct); }
+        // A game that draws few pictures a second turns much further, too far for the pictures to have anything in common.
+        if (_tooFar) { await Wait(900, ct); return await NudgeOnceAsync(0.25, ct); } // at rest first
         // A game that draws more pictures a second turns less, and a far view hides small turns. So push harder before believing in nothing.
         return first == Nudged.Nothing ? await NudgeOnceAsync(3, ct) : first;
     }
 
-    async Task<Nudged?> NudgeOnceAsync(int harder, CancellationToken ct)
+    bool _tooFar, _drove;
+
+    async Task<Nudged?> NudgeOnceAsync(double harder, CancellationToken ct)
     {
+        int counts = (int)Math.Round(Counts * harder);
+        _tooFar = _drove = false;
         if (Look() is not { } before) return null;
         await Wait(90, ct);
         if (Look() is not { } still) return null;
@@ -75,18 +83,22 @@ public sealed class GameScan(Func<Shot?> look, IInputSink sink, Func<double>? cl
             await Wait(60, ct);
             if (Look() is not { } start) return null;
             double began = Now;
-            sink.MoveMouse(Counts * harder, 0);
+            sink.MoveMouse(counts, 0);
             foreach (int at in new[] { 130, 260, 420, 650, 950 })
             {
                 await Wait((int)Math.Max(1, at - (Now - began)), ct);
                 if (Look() is not { } now) return null;
                 seen.Add((Now - began, Sway.Between(start, now)?.X ?? double.NaN));
                 last = now;
+                // All there at once: no spring, so there is nothing more to see. This makes trying many keys much quicker.
+                if (seen.Count == 3 && Math.Abs(seen[2].X) > 0.03 && seen.All(s => Math.Abs(s.X - seen[2].X) < 0.004)) break;
             }
+            _tooFar = seen.Any(s => double.IsNaN(s.X) || Math.Abs(s.X) > 0.15) || (Math.Abs(seen[^1].X) < 0.018 && Changed(start, last));
             bool pinned = Pinned(start, last, seen[^1].X);
+            _drove = drives && !pinned;
             var found = Judge(seen, pinned, drives);
             Log = $"x{harder}{(pinned ? " pinned" : "")}{(drives ? " drives" : "")} {string.Join(' ', seen.Select(s => $"{s.At:0}:{s.X:0.000}"))}";
-            sink.MoveMouse(-Counts * harder, 0);
+            sink.MoveMouse(-counts, 0);
             await Wait(120, ct);
             return found;
         }
@@ -129,6 +141,15 @@ public sealed class GameScan(Func<Shot?> look, IInputSink sink, Func<double>? cl
         return stays >= 6 && stays > goes * 0.2;
     }
 
+    /// <summary>Whether it is another picture altogether, leaving out the middle, where the player stands.</summary>
+    static bool Changed(Shot a, Shot b)
+    {
+        double sum = 0; int n = 0;
+        for (int y = 4; y < a.Height; y += 9) for (int x = 4; x < a.Width; x += 9)
+            if (Math.Abs(x - a.Width / 2) > a.Width * 0.15) { sum += Math.Abs(Light(a, x, y) - Light(b, x, y)); n++; }
+        return sum / n > 9;
+    }
+
     static double Light(Shot s, int x, int y) { int k = (y * s.Width + x) * 4; return (s.Pixels[k] + 2 * s.Pixels[k + 1] + s.Pixels[k + 2]) / 4.0; }
 
     public async Task HoldAsync(int ms, CancellationToken ct, params Key[] keys)
@@ -156,7 +177,7 @@ public sealed class GameScan(Func<Shot?> look, IInputSink sink, Func<double>? cl
         await HoldAsync(240, ct, Key.C);
         double held = (Now - down) / 1000.0;
         await Wait(900, ct);
-        double? turned0 = Look() is { } leaning ? Sway.Turned(upright, leaning) : null;
+        double? turned0 = Look() is { } leaning ? Sway.Turned(upright, leaning, -90 * held) : null;
         Log = $"turned {turned0:0.0} in {held:0.00}";
         if (turned0 is { } turned && Math.Abs(turned) > 5)
         {
@@ -190,14 +211,21 @@ public sealed class GameScan(Func<Shot?> look, IInputSink sink, Func<double>? cl
         part(0.6);
         Log += $"; push {usual:0.000} slow {slow:0.000}";
         if (usual is > 0.02 && slow is { } sl) t = t with { SlowBy = sl < usual * 0.55 ? 0.25 : 1 };
-        await HoldAsync(1350, ct, Key.Up); // doubles the speed
-        part(0.8);
-        if (usual is > 0.02 && await Push(Key.A) is { } fast && (Log += $" fast {fast:0.000}") != "" && fast > usual * 1.45)
+        if (usual is > 0.02) // or a change could not be told, and it would be left flying fast
         {
-            t = t with { Faster = true };
-            await HoldAsync(1350, ct, Key.Down);
+            await HoldAsync(1350, ct, Key.Up); // doubles the speed
+            part(0.8);
+            // Close to the ground twice as far is out of the picture; then compare the slow pushes.
+            bool near = usual > 0.15 && t.SlowBy < 1;
+            double? fast = near ? await Push(Key.Shift, Key.D) : await Push(Key.A);
+            Log += $" fast {fast:0.000}";
+            if (fast is null || fast > (near ? slow : usual) * 1.45)
+            {
+                t = t with { Faster = fast != null };
+                await HoldAsync(1350, ct, Key.Down);
+            }
+            else await HoldAsync(45, ct, Key.Up); // in Roblox's newest freecam it opened a menu; this closes it
         }
-        else await HoldAsync(45, ct, Key.Up); // in Roblox's newest freecam it opened a menu; this closes it
         part(1);
         return t;
     }

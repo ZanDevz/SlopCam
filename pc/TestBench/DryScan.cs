@@ -47,13 +47,14 @@ static class DryScan
             var form = new GameForm { Springy = true }; set(form);
             var world = new World(form, fps);
             if (picture != null) world.Save(picture);
+            if (form.Turning) { form.Advance(world.Clock() + 1, (int)(fps * 1.5), 0); await world.Wait(250, default); }
             var scan = new GameScan(world.Look, world, world.Clock, world.Wait);
             var got = await scan.NudgeAsync(default);
             lines.Add($"{(got is { } g && right.Contains(g) ? "PASS" : "FAIL")}  {what}, {fps} fps: {got} (pushed back to {world.Left}) {scan.Log}");
         }
         async Task Traits(string what, GameTraits right, Action<GameForm> set, double fps = 60)
         {
-            var form = new GameForm { Springy = true, FreecamOn = true }; set(form);
+            var form = new GameForm { Springy = true, FreecamOn = true }; set(form); form.Begin();
             var world = new World(form, fps);
             var scan = new GameScan(world.Look, world, world.Clock, world.Wait);
             double began = world.Clock();
@@ -64,10 +65,11 @@ static class DryScan
         }
         async Task All()
         {
-            foreach (double fps in new[] { 30.0, 60, 144 })
+            foreach (double fps in new[] { 8.0, 15, 30, 60, 144 })
             {
                 await Nudge("freecam", [Nudged.Freecam], f => f.FreecamOn = true, fps);
                 await Nudge("freecam among trees", [Nudged.Freecam], f => (f.FreecamOn, f.Trees) = (true, true), fps);
+                await Nudge("freecam just turned by hand", [Nudged.Freecam], f => (f.FreecamOn, f.Turning) = (true, true), fps);
                 await Nudge("freecam looking up", [Nudged.Freecam, Nudged.Nothing], f => (f.FreecamOn, f.StartsAt) = (true, 50), fps);
                 await Nudge("freecam with a car driving by", [Nudged.Freecam], f => (f.FreecamOn, f.Drive) = (true, t => (8 * Math.Sin(t), -4 + 4 * Math.Cos(t))), fps);
                 await Nudge("freecam without a spring", [Nudged.Unsure, Nudged.Freecam], f => (f.FreecamOn, f.Springy) = (true, false), fps);
@@ -81,6 +83,7 @@ static class DryScan
                 var full = new GameTraits(Key.P, 90, LevelBy.DoubleTap, 0.25, true);
                 await Traits("Roblox's own freecam", full, f => { }, fps);
                 await Traits("the same among trees", full, f => f.Trees = true, fps);
+                foreach (int at in new[] { -80, -55, -30, 30 }) await Traits($"begun looking {at} up", full, f => f.StartsAt = at, fps);
                 await Traits("no tilting", full with { TiltRate = 0 }, f => f.Tilts = false, fps);
                 await Traits("no faster flying", full with { Faster = false }, f => f.ArrowsSpeedUp = false, fps);
                 await Traits("no slow flying", full with { SlowBy = 1 }, f => f.ShiftSlows = false, fps);

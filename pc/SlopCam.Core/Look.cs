@@ -2,7 +2,7 @@ namespace SlopCam.Core;
 
 /// <summary>
 /// The looks a photo can have. Each is one matrix for the colours, made from a few plain settings. The phone shows the same
-/// ones live, so a change here belongs into Look.kt and Look.swift too.
+/// ones live, so a change here belongs into PhotoLook.kt and PhotoLook.swift too.
 /// </summary>
 /// <param name="Saturation">1 leaves the colours alone, 0 is black and white.</param>
 /// <param name="Contrast">How much further from middle grey everything moves.</param>

@@ -50,6 +50,8 @@ public sealed class GameForm : Form
     public double Flies => _flies;
     /// <summary>An ordinary player in the middle of the picture, who the camera turns around. Off: first person.</summary>
     public bool ThirdPerson;
+    /// <summary>For the check: somebody has just turned the camera.</summary>
+    public bool Turning;
     double _px, _pz; // where that player stands
     bool _was;
     /// <summary>A key, without a window.</summary>
@@ -189,6 +191,21 @@ public sealed class GameForm : Form
                     if (o.Kind == 1 ? x * x + z * z < 2 && y < 1.5 : x * x + z * z + Math.Pow(y - o.H, 2) < 1.8 * 1.8) return false;
                 }
         return true;
+    }
+
+    /// <summary>Looks to where the freecam starts.</summary>
+    public void Begin() => (_pitch, _pitchGoal, _pitchSpeed) = (StartsAt, StartsAt, 0);
+
+    /// <summary>Whether the car can be seen from here now and for so many seconds.</summary>
+    public bool StaysInSight(double seconds)
+    {
+        if (_car is not { } car || Drive is not { } drive) return false;
+        try
+        {
+            for (double t = 0; t <= seconds; t += 0.1) { var (x, z) = drive(_last / 1000 + t); _car = (x, z, 0); if (!CarInSight()) return false; }
+            return true;
+        }
+        finally { _car = car; }
     }
 
     void Step(double now)

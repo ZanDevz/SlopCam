@@ -61,7 +61,8 @@ static class DryTrack
         int good = 0, clear = 0, hidden = 0, wrong = 0, unseen = 0, picture = 0;
         double away = 0, longest = 0;
         var path = new List<string>();
-        int inSight = 0, taken = 0;
+        int inSight = 0, taken = 0, ghosts = 0;
+        double gone = double.MaxValue;
         List<double> likeOn = [], likeOff = [], sawMs = [0], hidMs = [0], truths = [], mosts = [];
         for (int i = 0; i < 60 * 30; i++)
         {
@@ -69,6 +70,12 @@ static class DryTrack
             for (int k = 0; k < 2; k++) { map.Apply(phone); map.Glide(1 / 120.0); }
             form.Advance(now, hand.X, hand.Y);
             hand.X = hand.Y = 0;
+            if (gone < now)
+            {
+                if (now - gone > 400 && tracker!.Seen) ghosts++;
+                if (now - gone > 400 && tracker!.Seen && ghosts == 1) path.Add($"ghost {tracker.Like:0.00}@{now - gone:0}");
+                if (now - gone > 9000) break;
+            }
             g.ResetTransform();
             form.Draw(g, 1280, 720);
             shrink.DrawImage(full, new Rectangle(0, 0, W, H), new Rectangle((1280 - FullW) / 2, 0, FullW, FullH), GraphicsUnit.Pixel);
@@ -76,7 +83,7 @@ static class DryTrack
             var pixels = new byte[W * H * 4];
             Marshal.Copy(data.Scan0, pixels, 0, pixels.Length);
             small.UnlockBits(data);
-            var seen = form.CarSeen[^1];
+            var seen = form.CarSeen[^1]; if (gone < now) seen = seen with { Clear = false };
             double off = Math.Sqrt(seen.Right * seen.Right + seen.Up * seen.Up);
             late.Enqueue((now, new(pixels, W, H), form.CarInSight(), form.CarBox));
             inSight = form.CarInSight() ? inSight + 1 : 0;
@@ -84,7 +91,8 @@ static class DryTrack
             var (at, shot, sight, box) = late.Dequeue();
             if (tracker is null)
             {
-                if (now < start + 1000 || inSight < 90 || Math.Abs(seen.Right) > 14) continue;
+                if (!map.KnowsPitch) start = now; // the controls open only then
+                if (now < start + 1200 || inSight < 90 || Math.Abs(seen.Right) > 14) continue;
                 map.Follow();
                 tracker = new ObjectTracker(new(pixels, W, H), new Spot((form.CarAt.X - (1280 - FullW) / 2.0) * W / FullW, form.CarAt.Y * H / FullH, 0, 0));
                 path.Add($"box {tracker.Spot.W:0}x{tracker.Spot.H:0}");
@@ -105,7 +113,7 @@ static class DryTrack
             var clock = System.Diagnostics.Stopwatch.StartNew();
             bool was = tracker.Seen, saw = tracker.Next(shot);
             (saw ? sawMs : hidMs).Add(clock.Elapsed.TotalMilliseconds);
-            if (was && !saw) path.Add($"[{tracker.Why}]");
+            if (was != saw) path.Add($"[{tracker.Why}]");
             var s = tracker.Spot;
             if (saw) { double tan = Math.Tan(map.Fov * Math.PI / 360); map.Seen((s.X - W / 2.0) / (H / 2.0) * tan, (s.Y - H / 2.0) / (H / 2.0) * tan, (now - at) / 1000); }
             if (walk > 0) { form.Down.Clear(); double turn = (now - began) % 4000; form.Down.Add(turn < 2000 == (run % 4 == 1) ? Keys.D : Keys.A); if (run % 8 < 4) form.Down.Add(Keys.ShiftKey); }
@@ -123,7 +131,7 @@ static class DryTrack
                 }
                 note.Save(Path.Combine(folder, $"dry{run}-{taken:0000}.png"));
             }
-            if (now - began < 1500) continue;
+            if (now - began < 1500 || gone < now) continue;
             sight &= Math.Abs(seen.Right) < 30; // it can only be found in the picture
             if (sight) { clear++; if (off < 3.5) { good++; away = 0; } else longest = Math.Max(longest, away += 1 / 60.0); if (!saw) unseen++; }
             else hidden++;
@@ -138,7 +146,9 @@ static class DryTrack
             if (saw) { if (on) { likeOn.Add(tracker.Like); } else { wrong++; likeOff.Add(tracker.Like); } }
             if (picture++ % 30 == 0) path.Add($"{seen.Right:0}{(sight ? "" : "h")}{(saw ? on ? "" : "!" : "?")}");
             if (now - began > 10000) break;
+            // Every other run the thing is gone for good after a while. Whatever it follows then is something else.
+            if (run % 4 < 2 && now - began > 7000 && sight && form.Drive != null) { form.Drive = null; gone = now; path.Add("gone"); }
         }
-        return $"run {run}{(walk > 0 ? " walking" : "")}: in the middle {(clear == 0 ? 0 : 100 * good / clear)} % of the time it was in sight, longest away {longest:0.0} s, hidden {hidden}, not found though in sight {unseen}, on something else {wrong} of {picture}; {sawMs.Average():0.0} / {hidMs.Average():0.0} ms, like {Low(likeOn)} / {High(likeOff)}, missed {Low(truths)}, best {High(mosts)} | {string.Join(' ', path)}";
+        return $"run {run}{(walk > 0 ? " walking" : "")}: in the middle {(clear == 0 ? 0 : 100 * good / clear)} % of the time it was in sight, longest away {longest:0.0} s, hidden {hidden}, not found though in sight {unseen}, on something else {wrong} of {picture}, {(gone < now ? $"ghosts {ghosts}" : "never gone")}; {sawMs.Average():0.0} / {hidMs.Average():0.0} ms, like {Low(likeOn)} / {High(likeOff)}, missed {Low(truths)}, best {High(mosts)} | {string.Join(' ', path)}";
     }
 }

@@ -38,6 +38,7 @@ public sealed class ObjectTracker
     Spot? _likely;
     int _likelyFor, _added;
     double _likelyBest, _wentX, _wentY, _lostX, _lostY, _usualPace;
+    int _paces;
     bool _drove;
 
     public Spot Spot { get; private set; }
@@ -64,6 +65,8 @@ public sealed class ObjectTracker
         Teach(_longRe, _longIm, _longEnergy, 1);
     }
 
+    const double Known = 0.6;    // only what looks like this much of it may be remembered as another side of it
+    const double Reshape = 1.9;  // how much wider or higher for its size it can become out of sight
     const double Same = 0.62, Doubtful = 0.45, Least = 0.5; // how much of it must be there, compared with the best picture in the album
 
     /// <summary>Joins what the album says with what the colours say, if they say anything.</summary>
@@ -125,14 +128,14 @@ public sealed class ObjectTracker
         if (_doubts >= 5 || sure < Doubtful * 0.5) return Hide(at, $"like {Like:0.00} colour {now.Colour:0.00}<{_colours.Usual:0.00} n{_album.Count}");
         const double k = 0.35;
         _speedX += (found.X - Spot.X - sideways - _speedX) * k; _speedY += (found.Y - Spot.Y - down - _speedY) * k;
-        _usualPace += (Math.Sqrt(_speedX * _speedX + _speedY * _speedY) - _usualPace) * 0.05;
+        _usualPace += (Math.Sqrt(_speedX * _speedX + _speedY * _speedY) - _usualPace) * Math.Max(0.05, 1.0 / ++_paces); // at first the plain mean
         Spot = found;
         if (settled && !odd) { _wide += (Spot.W - _wide) * 0.02; _high += (Spot.H - _high) * 0.02; }
         // Learn only from what is surely the thing, or bit by bit it turns into what stands in front of it.
         if (Clearness > Sure && sure > Same && (!_colours.Tell || now.Colour > _colours.Usual * 0.7))
         {
             if (resized) Read(shot, Spot);
-            if (settled && now.Colour > _colours.Usual * 0.85) { _colours.Learn(_rgb, 0.005); if (Like < 0.85 && _since - _added > 5) { _album.Add(shot, Spot, _colours.Own); _added = _since; } }
+            if (settled && now.Colour > _colours.Usual * 0.85) { _colours.Learn(_rgb, 0.005); if (Like is > Known and < 0.85 && _since - _added > 5) { _album.Add(shot, Spot, _colours.Own); _added = _since; } }
             Teach(_filterRe, _filterIm, _energy, Learn);
             Teach(_longRe, _longIm, _longEnergy, LearnLong);
         }
@@ -170,6 +173,9 @@ public sealed class ObjectTracker
             // A part of something else may have the same colours, but it has not the size. Out of sight for long, it may have come closer or gone away.
             double larger = Math.Sqrt(s.W * s.H / (was.W * was.H)), room = 1.5 + Math.Min(_hiddenFor, 240) / 240.0;
             if (larger > room || larger < 1 / room) return;
+            // Nor has it the shape: a car that turns stays wider than high, and the white house behind it does not become one.
+            double shape = s.W / s.H / (was.W / was.H);
+            if (shape is > Reshape or < 1 / Reshape) return;
             double like = _album.Like(shot, s);
             if (like < Least) return;
             // The further from where it should be, the better it must fit: there may be another one just like it.
@@ -207,13 +213,15 @@ public sealed class ObjectTracker
         int patience = _likelyBest > 0.8 ? 4 : 9;
         // It drove, and this one is parked: most likely its twin. Unless it stopped just where it went out of sight.
         double went = Math.Sqrt(_wentX * _wentX + _wentY * _wentY);
-        if (_drove && went < 0.12 * size)
+        // Something parked seems to creep too, because what is near passes by quicker than what is far.
+        if (_drove && (went < 0.12 * size || went < 0.2 * _usualPace * _likelyFor))
         {
             var b = best ?? was;
             double off = Math.Sqrt(Math.Pow(b.X - _lostX, 2) + Math.Pow(b.Y - _lostY, 2)) / size;
             patience = off < 1 ? 25 : int.MaxValue;
         }
         if (!fits || _likelyFor < patience) return false;
+        Why = $"again: drove {_drove} {_usualPace / size:0.000} went {went / size:0.00} in {_likelyFor}, sure {_likelyBest:0.00}, hidden {_hiddenFor}";
         Spot = best!.Value;
         (Seen, _since, _added, Clearness, _speedX, _speedY) = (true, 0, 0, Sure, 0, 0);
         Read(shot, Spot);
@@ -696,7 +704,8 @@ sealed class Sway
     }
 
     /// <summary>How many degrees the second picture is turned clockwise against the first, about its middle. Null if it cannot be told.</summary>
-    public static double? Turned(Shot a, Shot b)
+    /// <param name="likely">What to believe in when it fits nearly as well as the best: seen from above, a pattern of squares fits many ways.</param>
+    public static double? Turned(Shot a, Shot b, double? likely = null)
     {
         double side = Math.Min(a.Width, a.Height) * 0.9;
         var (oldRe, oldIm) = Edges(a, side);
@@ -706,6 +715,12 @@ sealed class Sway
         {
             double around = best;
             for (double d = step == 3 ? -60 : -2; d <= (step == 3 ? 60 : 2); d += step) if (Clear(around + d) is var c && c > most) (best, most) = (around + d, c);
+        }
+        if (likely is { } usual && Math.Abs(best - usual) > 5)
+        {
+            double at = usual, fits = 0;
+            for (double d = -5; d <= 5; d++) if (Clear(usual + d) is var c && c > fits) (at, fits) = (usual + d, c);
+            if (fits > most * 0.6 && fits > Clear(0) * 1.15) return at;
         }
         return most > 0 ? best : null;
     }

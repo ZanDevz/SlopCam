@@ -45,7 +45,7 @@ public sealed class FreecamGate(GameWindow game, WindowsInputSink sink)
     void Set(FreecamState s) { if (s != FreecamState.Checking) Scan = default; if (_state == s) return; _state = s; Changed?.Invoke(); }
     void Show(string step, string key = "", double part = 0) => Scan = new(step, key, Math.Round(part, 2));
     static string Name(Key k) => "Shift+" + k;
-    async Task<Nudged?> NudgeAsync(CancellationToken ct) { var n = await _scan.NudgeAsync(ct); Saw += $" {n?.ToString() ?? "blind"}"; return n; }
+    async Task<Nudged?> NudgeAsync(CancellationToken ct) { var n = await _scan.NudgeAsync(ct); Saw += $" {n?.ToString() ?? "blind"} ({_scan.Log})"; return n; }
 
     /// <summary>The phone asks for the freecam. Looks whether it is on already, and otherwise tries the keys that games use.</summary>
     public Task EnterAsync(CancellationToken stop) => Exclusive(stop, async ct =>
@@ -64,7 +64,7 @@ public sealed class FreecamGate(GameWindow game, WindowsInputSink sink)
             await PressAsync(letters[i], ct);
             await Task.Delay(150, ct); // some games fade over to it
             var now = await NudgeAsync(ct);
-            bool on = now == Nudged.Freecam || (now == Nudged.Unsure && (before == Nudged.Player || (pointer == true && await PointerShowsAsync(ct) == false)))
+            bool on = now == Nudged.Freecam || (now == Nudged.Unsure && ((before == Nudged.Player && await NudgeAsync(ct) == Nudged.Unsure) || (pointer == true && await PointerShowsAsync(ct) == false)))
                 // No turn to be seen, perhaps because there is only sky. Then the pointer alone decides, looked at twice.
                 || (now == Nudged.Nothing && before == Nudged.Nothing && pointer == true && await PointerShowsAsync(ct) == false && await PointerShowsAsync(ct) == false);
             if (on) { await OnAsync(letters[i], ct); return; }
