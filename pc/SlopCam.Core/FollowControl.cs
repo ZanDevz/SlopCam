@@ -19,7 +19,7 @@ public sealed class FollowControl
     public FollowControl(double yaw, double pitch, double lag)
     {
         _lag = lag;
-        (_yaw, _pitch) = (new(yaw), new(pitch));
+        (_yaw, _pitch) = (new(yaw, 0.7), new(pitch, 0.25));
     }
 
     public double Yaw => _yaw.Goal;
@@ -61,7 +61,8 @@ public sealed class FollowControl
         return (_yaw.Step(_time, dt, unseen, left, double.MinValue, double.MaxValue), _pitch.Step(_time, dt, unseen, left, lowest, highest));
     }
 
-    sealed class Axis(double start)
+    /// <param name="rolls">How many seconds worth of its way a thing out of sight is believed to go on. Things drive along the ground more than they climb.</param>
+    sealed class Axis(double start, double rolls)
     {
         const double Trust = 0.24; // how much one picture counts against those before
         readonly Queue<(double At, double Angle)> _was = new();
@@ -110,9 +111,9 @@ public sealed class FollowControl
 
         public double Step(double now, double dt, double unseen, double left, double lowest, double highest)
         {
-            // Out of sight it probably went on for a moment, and then nobody knows.
-            double rolls = unseen < 0.05 ? now - _thingAt : now - _thingAt - unseen + 0.05 + 0.25 * (1 - Math.Exp(-(unseen - 0.05) / 0.25));
-            double want = Math.Clamp(_thing + _pace * (Math.Min(rolls, 0.6) + Ahead) + _off * left, lowest, highest);
+            // Out of sight, behind a tree say, it probably went on as before for a while. So the camera does too, and it comes back in the middle.
+            double went = unseen < 0.05 ? now - _thingAt : now - _thingAt - unseen + 0.05 + rolls * (1 - Math.Exp(-(unseen - 0.05) / rolls));
+            double want = Math.Clamp(_thing + _pace * (Math.Min(went, rolls + 0.3) + Ahead) + _off * left, lowest, highest);
             // After it came back, the camera hurries there instead of jumping.
             double step = Math.Clamp(want - Goal, -MostSpeed * dt, MostSpeed * dt);
             Goal += step;

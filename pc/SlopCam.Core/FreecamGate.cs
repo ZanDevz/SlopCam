@@ -2,93 +2,152 @@ namespace SlopCam.Core;
 
 public enum FreecamState { Off, Checking, On, Missing }
 
+/// <summary>What the phone asks for. Trust is the user's own word, where SlopCam could not tell.</summary>
+public enum FreecamWish : byte { Leave = 0, Enter = 1, Check = 2, Trust = 3 }
+
+/// <summary>How far the check is, for the phone to show.</summary>
+/// <param name="Step">"", "look" (is it on already?), "keys" (trying one key after another) or "features".</param>
+/// <param name="Key">The keys being tried, such as Shift+P.</param>
+public readonly record struct ScanStep(string Step = "", string Key = "", double Part = 0);
+
 /// <summary>
 /// Knows whether the game's freecam is on, so that the phone never pushes an ordinary player or cursor around.
-/// A program cannot ask Roblox, and reading its memory would be cheating. But Roblox hides its own mouse pointer while the
-/// freecam is on, and that is visible in the picture: wag the mouse a little and look whether a pointer comes along.
+/// A program cannot ask Roblox, and reading its memory would be cheating. But it shows in the picture: nudge the mouse, and a
+/// freecam turns on the spot and comes to rest slowly, while an ordinary camera turns around the player at once. Most games
+/// also hide the mouse pointer in their freecam, which decides where the nudge leaves a doubt.
 /// </summary>
 public sealed class FreecamGate(GameWindow game, WindowsInputSink sink)
 {
+    /// <summary>The letters that games use together with Shift, the usual ones first.</summary>
+    static readonly Key[] Letters = [Key.P, Key.L, Key.Z, Key.X, Key.C, Key.V, Key.B, Key.N, Key.M, Key.Y, Key.T, Key.K, Key.J, Key.H, Key.G, Key.F, Key.U, Key.O];
+
+    readonly GameScan _scan = new(game, sink);
     readonly SemaphoreSlim _busy = new(1);
+    CancellationTokenSource? _work;
     volatile FreecamState _state;
-    bool _shiftP;
+    bool _pressed;
     int _pace; // how long this game needs to draw the pointer in its new place, 0 while unknown
+    nint _knownWindow; // the features belong to the game in this window
+    GameTraits? _known;
 
     public FreecamState State => _state;
     public event Action? Changed;
+    public ScanStep Scan { get; private set; }
+    /// <summary>What this game's freecam can do.</summary>
+    public GameTraits Traits { get; private set; } = new();
+    /// <summary>Off for tests that only ask whether freecam is on.</summary>
+    public bool FindsFeatures { get; set; } = true;
+    /// <summary>The letter that worked last, perhaps before a restart; tried first.</summary>
+    public Key Usual { get; set; } = Key.P;
+    /// <summary>What the last check saw, for diagnostics.</summary>
+    public string Saw { get; private set; } = "";
 
-    void Set(FreecamState s) { if (_state == s) return; _state = s; Changed?.Invoke(); }
+    void Set(FreecamState s) { if (s != FreecamState.Checking) Scan = default; if (_state == s) return; _state = s; Changed?.Invoke(); }
+    void Show(string step, string key = "", double part = 0) => Scan = new(step, key, Math.Round(part, 2));
+    static string Name(Key k) => "Shift+" + k;
+    async Task<Nudged?> NudgeAsync(CancellationToken ct) { var n = await _scan.NudgeAsync(ct); Saw += $" {n?.ToString() ?? "blind"}"; return n; }
 
-    /// <summary>The phone asks for the freecam. Presses Shift+P unless it is on already.</summary>
-    public Task EnterAsync(CancellationToken ct) => Exclusive(async () =>
+    /// <summary>The phone asks for the freecam. Looks whether it is on already, and otherwise tries the keys that games use.</summary>
+    public Task EnterAsync(CancellationToken stop) => Exclusive(stop, async ct =>
     {
         if (_state == FreecamState.On || !game.Focused) return;
         Set(FreecamState.Checking);
-        _pace = 0;
-        // Only a pointer that was there and is gone after the key press proves anything. In first person, or in a game
-        // with its own pointer, there may be none to begin with. If the freecam was on without us knowing, the first
-        // press turns it off and the second on again.
-        bool? before = await PointerShowsAsync(ct);
-        for (int i = 0; i < 2 && before != null; i++)
+        Show("look");
+        (_pace, Saw) = (0, "");
+        var before = await NudgeAsync(ct);
+        if (before == Nudged.Freecam) { await OnAsync(KnownToggle(), ct); return; }
+        bool? pointer = await PointerShowsAsync(ct);
+        var letters = Letters.Prepend(Usual).Distinct().ToArray();
+        for (int i = 0; i < letters.Length && before != null && game.Focused; i++)
         {
-            await PressAsync(ct);
-            bool? now = await PointerShowsAsync(ct);
-            if (before == true && now == false) { Set(FreecamState.On); return; }
-            before = now;
+            Show("keys", Name(letters[i]), (double)i / letters.Length);
+            await PressAsync(letters[i], ct);
+            await Task.Delay(150, ct); // some games fade over to it
+            var now = await NudgeAsync(ct);
+            bool on = now == Nudged.Freecam || (now == Nudged.Unsure && (before == Nudged.Player || (pointer == true && await PointerShowsAsync(ct) == false)))
+                // No turn to be seen, perhaps because there is only sky. Then the pointer alone decides, looked at twice.
+                || (now == Nudged.Nothing && before == Nudged.Nothing && pointer == true && await PointerShowsAsync(ct) == false && await PointerShowsAsync(ct) == false);
+            if (on) { await OnAsync(letters[i], ct); return; }
+            if (now == Nudged.Nothing && before != Nudged.Nothing) await PressAsync(letters[i], ct); // it opened a menu: close that again
         }
         Set(game.Focused ? FreecamState.Missing : FreecamState.Off);
     });
 
-    public Task LeaveAsync(CancellationToken ct) => Exclusive(async () =>
+    /// <summary>The user turned it on by hand and wants to know whether SlopCam sees it too.</summary>
+    public Task CheckAsync(CancellationToken stop) => Exclusive(stop, async ct =>
     {
-        bool on = _state == FreecamState.On;
-        Set(FreecamState.Off);
-        if (on && game.Focused) await PressAsync(ct);
+        if (_state == FreecamState.On || !game.Focused) return;
+        Set(FreecamState.Checking);
+        Show("look");
+        (_pace, Saw) = (0, "");
+        var now = await NudgeAsync(ct);
+        // The user says so, and nothing speaks against it.
+        bool on = now == Nudged.Freecam || (now is Nudged.Unsure or Nudged.Nothing && await PointerShowsAsync(ct) != true);
+        if (on) await OnAsync(KnownToggle(), ct); else Set(FreecamState.Missing);
     });
 
-    /// <summary>For games whose freecam has its own button: the user says that it is on.</summary>
-    public void Trust() => Set(FreecamState.On);
-    public void Lock() => Set(FreecamState.Off);
+    Key? KnownToggle() => _known != null && _knownWindow == game.Handle ? _known.Toggle : null;
 
-    /// <summary>Call often. Notices when the user presses Shift+P on the PC's own keyboard, while Roblox is in front.</summary>
-    public void Watch(CancellationToken ct)
+    async Task OnAsync(Key? toggle, CancellationToken ct)
     {
-        const int shift = 0x10, p = 0x50;
-        bool now = game.Focused && Native.GetAsyncKeyState(shift) < 0 && Native.GetAsyncKeyState(p) < 0;
-        bool pressed = now && !_shiftP;
-        _shiftP = now;
+        if (toggle is { } k) Usual = k;
+        if (_known is null || _knownWindow != game.Handle || (toggle != null && _known.Toggle != toggle))
+        {
+            _known = null;
+            Show("features");
+            var found = FindsFeatures ? await _scan.TraitsAsync(toggle, p => Show("features", "", p), ct) : new(toggle);
+            (_known, _knownWindow) = (found, game.Handle);
+        }
+        Traits = _known;
+        Set(game.Focused ? FreecamState.On : FreecamState.Off);
+    }
+
+    public async Task LeaveAsync(CancellationToken stop)
+    {
+        bool on = _state == FreecamState.On;
+        try { _work?.Cancel(); } catch (ObjectDisposedException) { } // also ends a check that runs
+        Set(FreecamState.Off);
+        if (on && game.Focused && Traits.Toggle is { } k) await Exclusive(stop, ct => PressAsync(k, ct));
+    }
+
+    /// <summary>The user knows better: it is on.</summary>
+    public void Trust() { if (_state == FreecamState.Checking) return; Traits = _known is { } k && _knownWindow == game.Handle ? k : new(null); Set(FreecamState.On); }
+    public void Lock() { try { _work?.Cancel(); } catch (ObjectDisposedException) { } Set(FreecamState.Off); }
+
+    /// <summary>Call often. Notices when the user presses this game's freecam keys on the PC's own keyboard, while Roblox is in front.</summary>
+    public void Watch(CancellationToken stop)
+    {
+        const int shift = 0x10;
+        bool now = game.Focused && Native.GetAsyncKeyState(shift) < 0 && Native.GetAsyncKeyState(Usual.ToString()[0]) < 0; // a letter's own code is its capital
+        bool pressed = now && !_pressed;
+        _pressed = now;
         if (!pressed || _busy.CurrentCount == 0) return; // ours
-        _ = Exclusive(async () =>
+        _ = Exclusive(stop, async ct =>
         {
             Set(FreecamState.Checking);
-            await Task.Delay(250, ct);
-            // Somebody typing a capital P in the chat changes nothing, and then the pointer still shows.
-            // In doubt it stays off: a tap on the phone sorts it out.
-            _pace = 0;
-            Set(await PointerShowsAsync(ct) == false ? FreecamState.On : FreecamState.Off);
+            Show("look");
+            await Task.Delay(450, ct);
+            // Somebody typing a capital P in the chat changes nothing. In doubt it stays off: a tap on the phone sorts it out.
+            (_pace, Saw) = (0, "");
+            var seen = await NudgeAsync(ct);
+            bool on = seen == Nudged.Freecam || (seen is Nudged.Unsure or Nudged.Nothing && await PointerShowsAsync(ct) == false);
+            if (on) await OnAsync(Usual, ct); else Set(FreecamState.Off);
         });
     }
 
-    async Task Exclusive(Func<Task> work)
+    async Task Exclusive(CancellationToken stop, Func<CancellationToken, Task> work)
     {
         if (!await _busy.WaitAsync(0)) return;
-        try { await work(); }
+        using var mine = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        _work = mine;
+        try { await work(mine.Token); }
         catch (OperationCanceledException) { Set(FreecamState.Off); }
-        finally { _busy.Release(); }
+        finally { _work = null; _busy.Release(); }
     }
 
-    async Task PressAsync(CancellationToken ct)
+    async Task PressAsync(Key letter, CancellationToken ct)
     {
-        try
-        {
-            foreach (var (key, down) in new[] { (Key.Shift, true), (Key.P, true), (Key.P, false), (Key.Shift, false) })
-            {
-                if (down && !game.Focused) return;
-                sink.Key(key, down);
-                await Task.Delay(45, ct);
-            }
-        }
-        finally { sink.Key(Key.P, false); sink.Key(Key.Shift, false); }
+        await _scan.HoldAsync(45, ct, Key.Shift, letter);
         await Task.Delay(200, ct);
     }
 

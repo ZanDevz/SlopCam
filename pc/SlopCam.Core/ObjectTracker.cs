@@ -10,7 +10,10 @@ public readonly record struct Spot(double X, double Y, double W, double H);
 /// Finds the same thing again in one picture after the other. It learns a filter that answers with a sharp peak where the
 /// thing is and with nothing around it, and keeps learning while the thing turns and the light changes. The filter is
 /// solved for with Fourier transforms, which takes a few milliseconds for each picture. Beside that it remembers the colours
-/// of the thing and of what is around it: they stay when it turns, and tell when something else is in front. Pure sums: no game, no files.
+/// of the thing and of what is around it: they stay when it turns, and tell when something else is in front. And it keeps small
+/// pictures of the thing from all sides it has shown (<see cref="Album"/>): whatever does not look like one of those is something
+/// else, however well it fits otherwise. In doubt the thing counts as out of sight; it never changes to another one. How the
+/// camera moved is read from the whole picture (<see cref="Sway"/>). Pure sums: no game, no files.
 /// </summary>
 public sealed class ObjectTracker
 {
@@ -28,16 +31,24 @@ public sealed class ObjectTracker
     readonly double[] _rgb = new double[Cells * 3], _light = new double[Cells];
     readonly Colours _colours = new();
     readonly double[] _alike = new double[(N + 1) * (N + 1)];
-    double _speedX, _speedY, _wide, _high; // the last two: how large it is when all of it can be seen
-    int _grow = 1, _turn;
-    Spot? _maybe, _likely;
-    int _likelyFor, _hiddenFor, _since = 60; // the last one: pictures since it was found again
+    readonly Album _album = new();
+    readonly Sway _sway = new();
+    double _speedX, _speedY, _wide, _high; // its own movement, without the camera's; how large it is when all of it can be seen
+    int _grow = 1, _doubts, _hiddenFor, _since = 60; // the last one: pictures since it was found again
+    Spot? _likely;
+    int _likelyFor, _added;
+    double _likelyBest, _wentX, _wentY, _lostX, _lostY, _usualPace;
+    bool _drove;
 
     public Spot Spot { get; private set; }
     /// <summary>Whether the thing is in sight. While it is not, every call of <see cref="Next"/> looks somewhere else for it.</summary>
     public bool Seen { get; private set; } = true;
     /// <summary>How clearly it was found; about 10 and more is certain.</summary>
     public double Clearness { get; private set; }
+    /// <summary>How much it looks like what was picked, from 0 to 1.</summary>
+    public double Like { get; private set; }
+    /// <summary>Why it was last given up, for diagnostics.</summary>
+    public string Why { get; private set; } = "";
 
     /// <param name="what">What to follow. With a size of 0 its edge is looked for around that point.</param>
     public ObjectTracker(Shot shot, Spot what)
@@ -47,26 +58,40 @@ public sealed class ObjectTracker
         (_wide, _high) = (Spot.W, Spot.H);
         Read(shot, Spot);
         for (int i = 0; i < 3; i++) _colours.Learn(_rgb, 1);
+        _album.Add(shot, Spot, _colours.Own);
+        _sway.Next(shot);
         Teach(_filterRe, _filterIm, _energy, 1);
         Teach(_longRe, _longIm, _longEnergy, 1);
+    }
+
+    const double Same = 0.62, Doubtful = 0.45, Least = 0.5; // how much of it must be there, compared with the best picture in the album
+
+    /// <summary>Joins what the album says with what the colours say, if they say anything.</summary>
+    double Surely(double like, double colour) => _colours.Tell ? 0.5 * like + 0.5 * Math.Clamp(colour / _colours.Usual, 0, 1) : like;
+
+    /// <summary>How surely the thing is exactly here.</summary>
+    double Surely(Shot shot, Spot at, double like)
+    {
+        if (!_colours.Tell) return like;
+        Read(shot, at);
+        _colours.Map(_rgb, _alike);
+        return Surely(like, Colours.Contrast(_alike, Fourier.N / 2, Fourier.N / 2));
     }
 
     /// <summary>Looks for the thing in the next picture.</summary>
     public bool Next(Shot shot)
     {
-        if (!Seen) return Search(shot);
-        var at = Spot with { X = Spot.X + _speedX, Y = Spot.Y + _speedY };
+        var (sideways, down) = _sway.Next(shot);
+        if (!Seen) return Search(shot, sideways, down);
+        // Where it should be now: carried along with the picture as the camera turned, and on with its own speed.
+        var at = Spot with { X = Spot.X + sideways + _speedX, Y = Spot.Y + down + _speedY };
+        if (at.X < -at.W / 4 || at.Y < -at.H / 4 || at.X > shot.Width + at.W / 4 || at.Y > shot.Height + at.H / 4) return Hide(at, "left");
         Read(shot, at);
         var here = Answer(at, _filterRe, _filterIm, _energy);
-        var old = Answer(at, _longRe, _longIm, _longEnergy);
         Clearness = here.Clear;
         // Something in front takes the colours away before the outlines are gone.
         bool covered = _colours.Tell && here.Colour < _colours.Usual * 0.35;
-        if (here.Clear < Unsure || old.Height < 0.1 && !_colours.Tell || covered)
-        {
-            Seen = false; _turn = _likelyFor = _hiddenFor = 0; _maybe = _likely = null; _speedX = _speedY = 0;
-            return false;
-        }
+        if (here.Clear < Unsure || covered) return Hide(at, covered ? $"covered {here.Colour:0.00}<{_colours.Usual:0.00}" : $"unclear {here.Clear:0.0}");
         var found = at with { X = here.X, Y = here.Y };
 
         // Is it larger or smaller now? One of the two is tried with each picture; the one that fits better stays.
@@ -79,8 +104,6 @@ public sealed class ObjectTracker
         bool resized = changed > now.Fit * 1.005;
         if (resized) found = other; else _grow = -_grow;
 
-        const double k = 0.35;
-        _speedX += (found.X - Spot.X - _speedX) * k; _speedY += (found.Y - Spot.Y - _speedY) * k;
         // Now and then the colours have a say in where its middle is and how large it is. Found again behind a corner, only a
         // part of it was seen, and the outlines alone would keep to that part.
         _since++;
@@ -92,70 +115,111 @@ public sealed class ObjectTracker
             found = new(found.X + (whole.X - found.X) * pull, found.Y + (whole.Y - found.Y) * pull, found.W + (whole.W - found.W) * pull * 0.6, found.H + (whole.H - found.H) * pull * 0.6);
             resized = true;
         }
-        Spot = Sane(shot, found);
-        if (settled) { _wide += (Spot.W - _wide) * 0.02; _high += (Spot.H - _high) * 0.02; }
-        if (Clearness > Sure && (!_colours.Tell || now.Colour > _colours.Usual * 0.7))
+        found = Sane(shot, found);
+
+        // Is it still the same thing? For a few pictures it may look odd, as when something thin passes in front.
+        Like = _album.Like(shot, found);
+        double sure = Surely(Like, now.Colour);
+        bool odd = sure < Doubtful;
+        _doubts = odd ? _doubts + 1 : 0;
+        if (_doubts >= 5 || sure < Doubtful * 0.5) return Hide(at, $"like {Like:0.00} colour {now.Colour:0.00}<{_colours.Usual:0.00} n{_album.Count}");
+        const double k = 0.35;
+        _speedX += (found.X - Spot.X - sideways - _speedX) * k; _speedY += (found.Y - Spot.Y - down - _speedY) * k;
+        _usualPace += (Math.Sqrt(_speedX * _speedX + _speedY * _speedY) - _usualPace) * 0.05;
+        Spot = found;
+        if (settled && !odd) { _wide += (Spot.W - _wide) * 0.02; _high += (Spot.H - _high) * 0.02; }
+        // Learn only from what is surely the thing, or bit by bit it turns into what stands in front of it.
+        if (Clearness > Sure && sure > Same && (!_colours.Tell || now.Colour > _colours.Usual * 0.7))
         {
             if (resized) Read(shot, Spot);
-            if (settled && now.Colour > _colours.Usual * 0.85) _colours.Learn(_rgb, 0.005);
+            if (settled && now.Colour > _colours.Usual * 0.85) { _colours.Learn(_rgb, 0.005); if (Like < 0.85 && _since - _added > 5) { _album.Add(shot, Spot, _colours.Own); _added = _since; } }
             Teach(_filterRe, _filterIm, _energy, Learn);
             Teach(_longRe, _longIm, _longEnergy, LearnLong);
         }
         return true;
     }
 
-    bool Search(Shot shot)
+    /// <summary>How much this part of a picture looks like the thing, for diagnostics.</summary>
+    public double LikeAt(Shot shot, Spot at) => Surely(shot, Sane(shot, at), _album.Like(shot, Sane(shot, at)));
+    public double Most { get; private set; }
+
+    bool Hide(Spot at, string why)
+    {
+        Why = why;
+        Seen = false;
+        Spot = at;
+        (_lostX, _lostY) = (at.X, at.Y);
+        _drove = _usualPace > 0.006 * Math.Max(_wide, _high);
+        _likelyFor = _hiddenFor = _doubts = 0; _likely = null;
+        return false;
+    }
+
+    /// <summary>It is out of sight. Looks for something with its colours and its looks, where it can have got to by now.</summary>
+    bool Search(Shot shot, double sideways, double down)
     {
         _hiddenFor++;
+        (_lostX, _lostY) = (_lostX + sideways, _lostY + down);
+        double fades = Math.Exp(-_hiddenFor / 50.0); // it goes on for a moment as it did, and then nobody knows
+        Spot = Spot with { X = Spot.X + sideways + _speedX * fades, Y = Spot.Y + down + _speedY * fades };
         var was = Spot with { W = _wide, H = _high }; // the last that was seen of it was perhaps only its tail
-        // By its colours, anywhere it can have got to by now. It must be there several times, and move like a thing.
-        if (_colours.Tell && _colours.Find(shot, was, (1.5 + _hiddenFor * 0.05) * Math.Max(was.W, was.H)) is { } likely)
+        double size = Math.Max(was.W, was.H), reach = (1.5 + _hiddenFor * 0.05) * size;
+        Spot? best = null; double most = 0;
+        void Try(Spot s)
         {
-            bool same = _likely is { } l && Math.Abs(l.X - likely.X) < likely.W * 0.5 && Math.Abs(l.Y - likely.Y) < likely.H * 0.5;
-            _likelyFor = same ? _likelyFor + 1 : 0;
-            _likely = likely;
-            if (_likelyFor >= 5)
-            {
-                // It may show another side by now, so its looks are learned anew.
-                Spot = Sane(shot, likely);
-                (Seen, _turn, _since, Clearness) = (true, 0, 0, Sure);
-                Read(shot, Spot);
-                Teach(_filterRe, _filterIm, _energy, 1);
-                Teach(_longRe, _longIm, _longEnergy, 0.5);
-                return true;
-            }
+            s = Sane(shot, s);
+            // A part of something else may have the same colours, but it has not the size. Out of sight for long, it may have come closer or gone away.
+            double larger = Math.Sqrt(s.W * s.H / (was.W * was.H)), room = 1.5 + Math.Min(_hiddenFor, 240) / 240.0;
+            if (larger > room || larger < 1 / room) return;
+            double like = _album.Like(shot, s);
+            if (like < Least) return;
+            // The further from where it should be, the better it must fit: there may be another one just like it.
+            double far = Math.Sqrt(Math.Pow(s.X - was.X, 2) + Math.Pow(s.Y - was.Y, 2)) / size;
+            double sure = Surely(shot, s, like) - 0.06 * Math.Clamp(far - 1, 0, 4);
+            if (sure > most) (most, best) = (sure, s);
         }
-        else { _likely = null; _likelyFor = 0; }
-        if (_maybe is { } maybe)
+        if (_likely is { } l)
         {
-            // Look once more, in the next picture and with the thing in the middle. A chance likeness does not last.
-            _maybe = null;
-            Read(shot, maybe);
-            var sure = Answer(maybe, _longRe, _longIm, _longEnergy);
-            if (sure.Clear > Sure + 1 && sure.Height > 0.3)
-            {
-                Clearness = sure.Clear;
-                Spot = Sane(shot, maybe with { X = sure.X, Y = sure.Y });
-                (Seen, _turn) = (true, 0);
-                Array.Copy(_longEnergy, _energy, Cells); // what it learned just before was perhaps already the thing in front
-                for (int c = 0; c < Kinds; c++) { Array.Copy(_longRe[c], _filterRe[c], Cells); Array.Copy(_longIm[c], _filterIm[c], Cells); }
-                return true;
-            }
+            // Where the last picture had something: does it stay, and still look like the thing from close by?
+            var near = l with { X = l.X + sideways, Y = l.Y + down };
+            Read(shot, near);
+            var there = Answer(near, _longRe, _longIm, _longEnergy);
+            Try(near); Try(near with { X = there.X, Y = there.Y });
+            if (_colours.Tell && _colours.Whole(shot, near) is { } whole) Try(whole);
         }
-        // Near the place where it vanished first, then ever further away, a few places for each picture.
-        for (int i = 0; i < 8; i++, _turn++)
+        if (_colours.Tell) foreach (var c in _colours.Find(shot, was, reach)) { Try(c); if (_colours.Whole(shot, c) is { } whole) Try(whole); }
+        // Without colours of its own, its outlines must do: a few places for each picture, ever further away.
+        for (int i = 0; i < (_colours.Tell ? 2 : 6); i++)
         {
-            int ring = _turn % 48;
-            double angle = ring * 2.399963, far = Math.Sqrt(ring) * 0.7 * Math.Max(Spot.W, Spot.H); // a sunflower: even steps outwards in all directions
-            double size = ((_turn / 48) % 3) switch { 0 => 1, 1 => 0.8, _ => 1.25 };
-            var at = Sane(shot, new Spot(Spot.X + Math.Cos(angle) * far, Spot.Y + Math.Sin(angle) * far, Spot.W * size, Spot.H * size));
+            int turn = (_hiddenFor * 6 + i) % 48;
+            double angle = turn * 2.399963, far = Math.Sqrt(turn) * 0.7 * size; // a sunflower: even steps outwards in all directions
+            var at = was with { X = was.X + Math.Cos(angle) * far, Y = was.Y + Math.Sin(angle) * far };
+            if (at.X < 0 || at.Y < 0 || at.X > shot.Width || at.Y > shot.Height) continue;
             Read(shot, at);
             var there = Answer(at, _longRe, _longIm, _longEnergy);
-            if (there.Clear < Sure || there.Height < 0.2) continue;
-            _maybe = Sane(shot, at with { X = there.X, Y = there.Y });
-            break;
+            if (there.Clear > Sure) Try(at with { X = there.X, Y = there.Y });
         }
-        return false;
+        bool fits = best != null && most > Same;
+        if (fits && _likely is { } before && Math.Abs(before.X + sideways - best!.Value.X) < size * 0.5 && Math.Abs(before.Y + down - best.Value.Y) < size * 0.5) { _likelyFor++; _likelyBest = Math.Max(_likelyBest, most); (_wentX, _wentY) = (_wentX + best.Value.X - before.X - sideways, _wentY + best.Value.Y - before.Y - down); }
+        else (_likelyFor, _likelyBest, _wentX, _wentY) = (0, most, 0, 0);
+        _likely = fits ? best : null;
+        Like = most; Most = most;
+        // The surer it is the quicker; a passing likeness does not last.
+        int patience = _likelyBest > 0.8 ? 4 : 9;
+        // It drove, and this one is parked: most likely its twin. Unless it stopped just where it went out of sight.
+        double went = Math.Sqrt(_wentX * _wentX + _wentY * _wentY);
+        if (_drove && went < 0.12 * size)
+        {
+            var b = best ?? was;
+            double off = Math.Sqrt(Math.Pow(b.X - _lostX, 2) + Math.Pow(b.Y - _lostY, 2)) / size;
+            patience = off < 1 ? 25 : int.MaxValue;
+        }
+        if (!fits || _likelyFor < patience) return false;
+        Spot = best!.Value;
+        (Seen, _since, _added, Clearness, _speedX, _speedY) = (true, 0, 0, Sure, 0, 0);
+        Read(shot, Spot);
+        Teach(_filterRe, _filterIm, _energy, 1); // it may show another side by now, so its outlines are learned anew
+        Teach(_longRe, _longIm, _longEnergy, 0.3);
+        return true;
     }
 
     Spot Sane(Shot s, Spot p)
@@ -403,6 +467,8 @@ sealed class Colours
     /// <summary>Whether the colours differ enough to tell the thing from the rest.</summary>
     public bool Tell => Usual > 0.3;
 
+    public Func<double, double, double, double>? Own => Tell ? (r, g, b) => _share[Bin(Math.Clamp(r, 0, 255), Math.Clamp(g, 0, 255), Math.Clamp(b, 0, 255))] : null;
+
     static int Bin(double r, double g, double b) => (int)r >> 5 << 6 | (int)g >> 5 << 3 | (int)b >> 5;
 
     public void Learn(double[] rgb, double rate)
@@ -463,8 +529,8 @@ sealed class Colours
         return new(at.X - reach + (b.Left + b.Right + 1) / 2.0 * step, at.Y - reach + (b.Top + b.Bottom + 1) / 2.0 * step, Math.Max(w, least), Math.Max(h, least));
     }
 
-    /// <summary>Where in the whole picture something of these colours and about this size is, no further away than this.</summary>
-    public Spot? Find(Shot s, Spot was, double reach)
+    /// <summary>Where in the whole picture things of these colours and about this size are, no further away than this; the best ones.</summary>
+    public List<Spot> Find(Shot s, Spot was, double reach)
     {
         const int step = 2;
         int w = s.Width / step, h = s.Height / step, wide = w + 1;
@@ -478,7 +544,7 @@ sealed class Colours
                 _sums[(y + 1) * wide + x + 1] = _sums[y * wide + x + 1] + (row += _share[Bin(s.Pixels[i + 2], s.Pixels[i + 1], s.Pixels[i])]);
             }
         }
-        double most = Usual * 0.6; Spot? best = null;
+        double least = Usual * 0.6; var all = new List<(double Fit, Spot At)>();
         foreach (double size in new[] { 1, 0.75, 0.55, 1.3 })
             foreach (double shape in new[] { 1, 1.4, 0.7 }) // from the side a car is wider than from behind
             {
@@ -487,16 +553,210 @@ sealed class Colours
                 for (int y = hh + 1; y < h - hh - 1; y++) for (int x = hw + 1; x < w - hw - 1; x++)
                 {
                     double inside = Sum(_sums, wide, x - hw, y - hh, x + hw + 1, y + hh + 1);
-                    if (inside < most * own) continue;
+                    if (inside < least * own) continue;
                     double far = Math.Sqrt(Math.Pow(x * step - was.X, 2) + Math.Pow(y * step - was.Y, 2));
                     if (far > reach) continue;
                     int l = Math.Max(0, x - rw), t = Math.Max(0, y - rh), r = Math.Min(w, x + rw + 1), b = Math.Min(h, y + rh + 1); // at the edge there is less around it
-                    double all = Sum(_sums, wide, l, t, r, b), ring = (r - l) * (b - t) - own;
-                    double fit = (inside / own - (all - inside) / ring) * (1 - 0.15 * far / reach) * (1 - 0.1 * Math.Abs(Math.Log(size))); // near and as large as before is likelier
-                    if (fit > most) (most, best) = (fit, new Spot(x * step + step / 2.0, y * step + step / 2.0, (2 * hw + 1) * step, (2 * hh + 1) * step));
+                    double sum = Sum(_sums, wide, l, t, r, b), ring = (r - l) * (b - t) - own;
+                    double fit = (inside / own - (sum - inside) / ring) * (1 - 0.15 * far / reach) * (1 - 0.1 * Math.Abs(Math.Log(size))); // near and as large as before is likelier
+                    if (fit > least) all.Add((fit, new Spot(x * step + step / 2.0, y * step + step / 2.0, (2 * hw + 1) * step, (2 * hh + 1) * step)));
                 }
             }
+        var best = new List<Spot>();
+        foreach (var (_, at) in all.OrderByDescending(a => a.Fit))
+        {
+            if (best.Any(b => Math.Abs(b.X - at.X) < was.W / 2 && Math.Abs(b.Y - at.Y) < was.H / 2)) continue;
+            best.Add(at);
+            if (best.Count == 4) break;
+        }
         return best;
+    }
+}
+
+/// <summary>Small pictures of one thing from several sides, and how much something else looks like them.</summary>
+sealed class Album
+{
+    const int Cells = 8, Rim = 1, Wide = Cells + 2 * Rim, Most = 24;
+    static readonly double[] Weight = MakeWeight();
+    readonly List<double[]> _pages = [];
+    public int Count => _pages.Count;
+
+    static double[] MakeWeight()
+    {
+        var w = new double[Cells * Cells];
+        for (int y = 0; y < Cells; y++) for (int x = 0; x < Cells; x++)
+        {
+            double u = (x + 0.5) * 2 / Cells - 1, v = (y + 0.5) * 2 / Cells - 1;
+            w[y * Cells + x] = u * u + v * v < 1 ? 1 : 0.35; // the corners of the box may show what is behind
+        }
+        double all = w.Sum();
+        return [.. w.Select(x => x / all)];
+    }
+
+    /// <summary>Brightness and two colours of each cell of the box and one more around it.</summary>
+    static double[] Take(Shot s, Spot at)
+    {
+        var all = new double[Wide * Wide * 3];
+        double stepX = at.W / Cells, stepY = at.H / Cells;
+        int more = Math.Clamp((int)Math.Ceiling(Math.Max(stepX, stepY)), 2, 4);
+        for (int y = 0; y < Wide; y++) for (int x = 0; x < Wide; x++)
+        {
+            double r = 0, g = 0, b = 0;
+            for (int v = 0; v < more; v++) for (int u = 0; u < more; u++)
+            {
+                int px = Math.Clamp((int)(at.X + (x - Wide / 2.0 + (u + 0.5) / more) * stepX), 0, s.Width - 1), py = Math.Clamp((int)(at.Y + (y - Wide / 2.0 + (v + 0.5) / more) * stepY), 0, s.Height - 1);
+                int i = (py * s.Width + px) * 4;
+                b += s.Pixels[i]; g += s.Pixels[i + 1]; r += s.Pixels[i + 2];
+            }
+            double share = 1.0 / (more * more), light = (0.3 * r + 0.59 * g + 0.11 * b) * share;
+            int k = (y * Wide + x) * 3;
+            (all[k], all[k + 1], all[k + 2]) = (light, (r * share - light) / (light + 40), (b * share - light) / (light + 40)); // colours without the light on them
+        }
+        return all;
+    }
+
+    /// <summary>How much of the thing on this page is there as well when the page is laid on these cells. Each cell counts by itself, so something in front takes away only what it covers.</summary>
+    static double Compare(double[] page, double[] all, int dx, int dy)
+    {
+        double alike = 0;
+        for (int y = 0, i = 0; y < Cells; y++) for (int x = 0; x < Cells; x++, i++)
+        {
+            int k = ((y + dy) * Wide + x + dx) * 3, p = i * 4;
+            double light = (page[p] - all[k]) / 40, red = (page[p + 1] - all[k + 1]) / 0.1, blue = (page[p + 2] - all[k + 2]) / 0.1;
+            alike += page[p + 3] * Math.Exp(-0.5 * (light * light + red * red + blue * blue));
+        }
+        return alike;
+    }
+
+    /// <summary>From 0, nothing like it, to 1, the same.</summary>
+    public double Like(Shot s, Spot at)
+    {
+        var all = Take(s, at);
+        double best = 0;
+        for (int dy = 0; dy <= 2 * Rim; dy++) for (int dx = 0; dx <= 2 * Rim; dx++)
+            foreach (var p in _pages) best = Math.Max(best, Compare(p, all, dx, dy));
+        return best;
+    }
+
+    /// <param name="own">How likely a colour belongs to the thing and not to what is around it, or null if that cannot be told.</param>
+    public void Add(Shot s, Spot at, Func<double, double, double, double>? own)
+    {
+        if (_pages.Count == Most) _pages.RemoveAt(1 + _pages.Count / 3); // the first stays for good
+        var all = Take(s, at);
+        var page = new double[Cells * Cells * 4];
+        double sum = 0;
+        for (int y = 0, i = 0; y < Cells; y++) for (int x = 0; x < Cells; x++, i++)
+        {
+            int k = ((y + Rim) * Wide + x + Rim) * 3;
+            double light = all[k], red = all[k + 1] * (light + 40) + light, blue = all[k + 2] * (light + 40) + light, green = (light - 0.3 * red - 0.11 * blue) / 0.59;
+            (page[i * 4], page[i * 4 + 1], page[i * 4 + 2]) = (light, all[k + 1], all[k + 2]);
+            sum += page[i * 4 + 3] = Weight[i] * (own is null ? 1 : 0.08 + own(red, green, blue));
+        }
+        for (int i = 0; i < Cells * Cells; i++) page[i * 4 + 3] /= sum;
+        _pages.Add(page);
+    }
+}
+
+/// <summary>How far the whole picture moved since the last one, which is what the camera did.</summary>
+sealed class Sway
+{
+    const int N = Fourier.N;
+    static readonly float[] Window = [.. Enumerable.Range(0, N * N).Select(i => (float)(0.25 * (1 - Math.Cos(2 * Math.PI * (i % N) / N)) * (1 - Math.Cos(2 * Math.PI * (i / N) / N))))];
+    float[]? _re, _im;
+    double _wentX, _wentY;
+    int _leaps;
+    (double X, double Y) _step; // the last one, which goes on for a picture that cannot be read
+
+    /// <returns>In points of the picture; nothing if it cannot be told.</returns>
+    public (double X, double Y) Next(Shot s)
+    {
+        // The middle of the picture, or small movements could not be told from none.
+        double side = Math.Min(s.Width, s.Height) * 0.75, step = side / N;
+        var (re, im) = Edges(s, side);
+        // Counted from a picture a while ago and not from the last one: a slow turn is less than one cell in each step.
+        if (_re is null || _im is null) { (_re, _im) = (re, im); return (0, 0); }
+        if (Shift(re, im, _re, _im) is not { } went) { (_re, _im, _wentX, _wentY) = (re, im, 0, 0); return _step = (_step.X * 0.8, _step.Y * 0.8); }
+        var now = (X: (went.X - _wentX) * step, Y: (went.Y - _wentY) * step);
+        // A camera speeds up little by little. A sudden leap is a row of windows taken for the next one, unless it goes on.
+        double leap = Math.Abs(now.X - _step.X) + Math.Abs(now.Y - _step.Y);
+        if (leap > 4 + 0.5 * (Math.Abs(_step.X) + Math.Abs(_step.Y)) && _leaps++ < 5) { (_re, _im, _wentX, _wentY) = (re, im, 0, 0); return _step; }
+        _leaps = 0;
+        _step = now;
+        (_wentX, _wentY) = (went.X, went.Y);
+        if (Math.Abs(went.X) + Math.Abs(went.Y) > 6) (_re, _im, _wentX, _wentY) = (re, im, 0, 0);
+        return _step;
+    }
+
+    /// <summary>How far the second picture is shifted from the first, in shares of the square that is looked at. Null if they have nothing in common.</summary>
+    public static (double X, double Y, double Clear)? Between(Shot a, Shot b, double share = 1)
+    {
+        var (re, im) = Edges(b, Math.Min(b.Width, b.Height) * share);
+        var (oldRe, oldIm) = Edges(a, Math.Min(a.Width, a.Height) * share);
+        return Shift(re, im, oldRe, oldIm) is { } s ? (s.X / N, s.Y / N, s.Clear) : null;
+    }
+
+    /// <summary>How many degrees the second picture is turned clockwise against the first, about its middle. Null if it cannot be told.</summary>
+    public static double? Turned(Shot a, Shot b)
+    {
+        double side = Math.Min(a.Width, a.Height) * 0.9;
+        var (oldRe, oldIm) = Edges(a, side);
+        double Clear(double angle) { var (re, im) = Edges(b, side, angle); return Shift(re, im, oldRe, oldIm) is { } s && Math.Abs(s.X) + Math.Abs(s.Y) < N / 5 ? s.Clear : 0; }
+        double best = 0, most = Clear(0);
+        foreach (double step in new[] { 3.0, 1.0 })
+        {
+            double around = best;
+            for (double d = step == 3 ? -60 : -2; d <= (step == 3 ? 60 : 2); d += step) if (Clear(around + d) is var c && c > most) (best, most) = (around + d, c);
+        }
+        return most > 0 ? best : null;
+    }
+
+    /// <summary>The outlines in a square in the middle, turned by some degrees, ready to be compared. Edges only: a bright sky says nothing about where things are.</summary>
+    static (float[] Re, float[] Im) Edges(Shot s, double side, double angle = 0)
+    {
+        float[] re = new float[N * N], im = new float[N * N], light = new float[N * N];
+        double step = side / N, cos = Math.Cos(angle * Math.PI / 180), sin = Math.Sin(angle * Math.PI / 180);
+        int more = Math.Clamp((int)step, 1, 4);
+        for (int y = 0, i = 0; y < N; y++) for (int x = 0; x < N; x++, i++)
+        {
+            int sum = 0;
+            for (int v = 0; v < more; v++) for (int u = 0; u < more; u++)
+            {
+                double dx = (x + (u + 0.5) / more) * step - side / 2, dy = (y + (v + 0.5) / more) * step - side / 2;
+                int px = Math.Clamp((int)(s.Width / 2.0 + dx * cos - dy * sin), 0, s.Width - 1), py = Math.Clamp((int)(s.Height / 2.0 + dx * sin + dy * cos), 0, s.Height - 1);
+                int k = (py * s.Width + px) * 4;
+                sum += s.Pixels[k] + 2 * s.Pixels[k + 1] + s.Pixels[k + 2];
+            }
+            light[i] = (float)sum / (more * more);
+        }
+        for (int y = 0, i = 0; y < N; y++) for (int x = 0; x < N; x++, i++)
+            re[i] = (4 * light[i] - light[y * N + Math.Max(x - 1, 0)] - light[y * N + Math.Min(x + 1, N - 1)] - light[Math.Max(y - 1, 0) * N + x] - light[Math.Min(y + 1, N - 1) * N + x]) * Window[i];
+        Fourier.Forward(re, im);
+        return (re, im);
+    }
+
+    static (double X, double Y, double Clear)? Shift(float[] re, float[] im, float[] oldRe, float[] oldIm)
+    {
+        float[] a = new float[N * N], b = new float[N * N];
+        double usual = 0;
+        for (int i = 0; i < a.Length; i++)
+        {
+            a[i] = re[i] * oldRe[i] + im[i] * oldIm[i]; b[i] = im[i] * oldRe[i] - re[i] * oldIm[i];
+            usual += Math.Sqrt(a[i] * a[i] + b[i] * b[i]);
+        }
+        float floor = (float)(usual / a.Length * 0.3) + 1e-6f;
+        for (int i = 0; i < a.Length; i++) { float d = 1 / (MathF.Sqrt(a[i] * a[i] + b[i] * b[i]) + floor); a[i] *= d; b[i] *= d; }
+        Fourier.Back(a, b);
+        int best = 0; double mean = 0, spread = 0;
+        for (int i = 0; i < a.Length; i++) { if (a[i] > a[best]) best = i; mean += a[i]; spread += (double)a[i] * a[i]; }
+        mean /= a.Length; spread = Math.Sqrt(Math.Max(spread / a.Length - mean * mean, 1e-12));
+        double clear = (a[best] - mean) / spread;
+        if (clear < 8) return null;
+        int bx = best % N, by = best / N;
+        double Around(int x, int y) => Math.Max(0, a[(y + N) % N * N + (x + N) % N]);
+        double left = Around(bx - 1, by), right = Around(bx + 1, by), up = Around(bx, by - 1), low = Around(bx, by + 1), top = a[best];
+        double fx = bx + (right > left ? right / (right + top) : -left / (left + top)), fy = by + (low > up ? low / (low + top) : -up / (up + top));
+        if (fx > N / 2) fx -= N; if (fy > N / 2) fy -= N;
+        return (fx, fy, clear);
     }
 }
 

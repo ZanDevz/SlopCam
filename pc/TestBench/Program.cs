@@ -33,7 +33,13 @@ static class Program
         // --track-dry REPORT [FOLDER]: the same without window, mouse and film, many times over; to try changes to the tracker.
         if (args is ["--track-dry", var dry, ..])
         {
-            File.WriteAllLines(dry, DryTrack.Run(args.ElementAtOrDefault(2)));
+            DryTrack.RunAll(dry, args.ElementAtOrDefault(2));
+            return 0;
+        }
+        if (args is ["--scan-dry", var scan]) { DryScan.Run(scan); return 0; }
+        if (args is ["--track-dry-one", var which, var into, ..])
+        {
+            File.WriteAllText(into, DryTrack.Run(int.Parse(which), args.ElementAtOrDefault(3)));
             return 0;
         }
         // Hosts the server for the Android project's live test, then reports what the "game" received.

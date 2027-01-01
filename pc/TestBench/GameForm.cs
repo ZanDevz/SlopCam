@@ -11,7 +11,7 @@ namespace TestBench;
 /// </summary>
 public sealed class GameForm : Form
 {
-    static readonly HashSet<Keys> Watched = [Keys.W, Keys.A, Keys.S, Keys.D, Keys.Q, Keys.E, Keys.ShiftKey, Keys.P, Keys.Z, Keys.C];
+    static readonly HashSet<Keys> Watched = [Keys.W, Keys.A, Keys.S, Keys.D, Keys.Q, Keys.E, Keys.ShiftKey, Keys.Z, Keys.C, Keys.Up, Keys.Down, .. Enumerable.Range('A', 26).Select(c => (Keys)c)];
     double _every = 16;
     readonly Stopwatch _clock = Stopwatch.StartNew();
     double _last, _yaw, _pitch = -8, _x, _y = 6, _z = -30, _fov = 70;
@@ -40,16 +40,45 @@ public sealed class GameForm : Form
     public void DrawEvery(int ms) => Volatile.Write(ref _every, ms);
     /// <summary>Turns through the same slow spring as the real freecam. Off, the view turns at once, which is easier to measure.</summary>
     public bool Springy;
+    // Games differ in what their freecam is switched on with and what it can do.
+    public Keys Toggle = Keys.P;
+    public bool HidesPointer = true, Tilts = true, DoubleTapLevels = true, ShiftSlows = true, ArrowsSpeedUp = true;
+    /// <summary>A letter that opens a menu, which covers everything and takes the mouse.</summary>
+    public Keys Menu = Keys.None;
+    bool _menu;
+    double _flies = 1; // how much faster the arrow keys made it
+    public double Flies => _flies;
+    /// <summary>An ordinary player in the middle of the picture, who the camera turns around. Off: first person.</summary>
+    public bool ThirdPerson;
+    double _px, _pz; // where that player stands
+    bool _was;
+    /// <summary>A key, without a window.</summary>
+    public void Press(Keys k, bool down) { if (down) OnKeyDown(new KeyEventArgs(k)); else OnKeyUp(new KeyEventArgs(k)); }
+    double? _virtual;
+    double Clock => _virtual ?? _clock.Elapsed.TotalMilliseconds;
     /// <summary>How far up the player looks when the freecam comes on.</summary>
     public double StartsAt = -8;
     double _yawGoal, _pitchGoal = -8, _yawSpeed, _pitchSpeed;
     /// <summary>A car that drives around between the blocks, for something to follow. Null: no car.</summary>
     public Func<double, (double X, double Z)>? Drive;
     (double X, double Z, double Heading)? _car;
+    public Color CarColour = Color.FromArgb(40, 150, 96);
+    /// <summary>Trees along the streets and other cars, parked: what a lock may not jump to.</summary>
+    public bool Trees;
+    readonly (double X, double Z, double H, int Kind, Color C, double Heading)[] _others = MakeOthers();
+    static (double, double, double, int, Color, double)[] MakeOthers()
+    {
+        var random = new Random(11);
+        Color[] paint = [Color.FromArgb(190, 40, 40), Color.FromArgb(230, 230, 232), Color.FromArgb(40, 70, 160), Color.FromArgb(30, 30, 34), Color.FromArgb(40, 150, 96)];
+        return [.. Enumerable.Range(0, 90).Select(i => (random.Next(-9, 10) * 6.0 + random.NextDouble() * 2 - 1, random.Next(-9, 10) * 6.0 + random.NextDouble() * 2 - 1, 3.5 + random.NextDouble() * 3,
+            i % 4 == 3 ? 1 : 0, i % 4 == 3 ? paint[i / 4 % 5] : Color.FromArgb(50 + random.Next(40), 100 + random.Next(50), 40 + random.Next(20)), random.Next(4) * Math.PI / 2))];
+    }
     /// <summary>Each picture: when, and how many degrees the car was to the right of and above the middle, and whether nothing stood in front.</summary>
     public List<(double At, double Right, double Up, bool Clear)> CarSeen { get; } = [];
     /// <summary>The middle of the car in the window, in points.</summary>
     public PointF CarAt { get; private set; }
+    /// <summary>All of the car in the window.</summary>
+    public RectangleF CarBox { get; private set; }
     Point _pointer;
     public double Roll { get; private set; }
     double _rollSpeed, _rollGoal, _lastRollPress = -1000;
@@ -118,17 +147,20 @@ public sealed class GameForm : Form
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
-        if (Watched.Contains(e.KeyCode) && Down.Add(e.KeyCode) && e.KeyCode == Keys.P && e.Shift)
+        if (Watched.Contains(e.KeyCode) && Down.Add(e.KeyCode) && e.KeyCode == Toggle && Down.Contains(Keys.ShiftKey))
         {
             FreecamToggles++;
             if (FreecamAllowed) FreecamOn = !FreecamOn;
             if (FreecamOn) (_pitch, _pitchGoal, _pitchSpeed) = (StartsAt, StartsAt, 0);
-            _rollGoal = Roll = _rollSpeed = 0;
+            _rollGoal = Roll = _rollSpeed = 0; _flies = 1;
         }
-        else if (e.KeyCode is Keys.Z or Keys.C && _clock.Elapsed.TotalMilliseconds is var now && now != _lastRollPress && !_rollKeys.Contains(e.KeyCode))
+        else if (e.KeyCode == Menu && Menu != Keys.None) _menu = !_menu;
+        else if (!Tilts || !FreecamOn) { }
+        else if (e.KeyCode == Keys.X && !DoubleTapLevels) (_rollGoal, Roll, _rollSpeed) = (0, 0, 0);
+        else if (e.KeyCode is Keys.Z or Keys.C && Clock is var now && now != _lastRollPress && !_rollKeys.Contains(e.KeyCode))
         {
             _rollKeys.Add(e.KeyCode);
-            if (now - _lastRollPress < 250) (_rollGoal, Roll, _rollSpeed, _rollIgnored) = (0, 0, 0, true); // a double tap straightens
+            if (now - _lastRollPress < 250 && DoubleTapLevels) (_rollGoal, Roll, _rollSpeed, _rollIgnored) = (0, 0, 0, true); // a double tap straightens
             _lastRollPress = now;
         }
         e.Handled = true;
@@ -139,7 +171,7 @@ public sealed class GameForm : Form
     protected override bool ProcessDialogKey(Keys k) => false;
 
     /// <summary>The same game without a window, for checks that leave the mouse alone: moves on to this time, in milliseconds.</summary>
-    public void Advance(double now, int countsX, int countsY) { _turnX += countsX; _turnY += countsY; Step(now); }
+    public void Advance(double now, int countsX, int countsY) { _virtual = now; _turnX += countsX; _turnY += countsY; Step(now); }
 
     /// <summary>Whether no block stands between the camera and the middle of the car.</summary>
     public bool CarInSight()
@@ -149,6 +181,13 @@ public sealed class GameForm : Form
         foreach (var b in Enumerable.Range(0, 70).Select(_ => (X: random.Next(-9, 10) * 6.0 + 3, Z: random.Next(-9, 10) * 6.0, H: random.Next(2, 14), Hue: random.Next(4))).ToArray())
             for (double t = 0; t < 1; t += 0.01)
                 if (Math.Abs(_x + (car.X - _x) * t - b.X) < 1.6 && Math.Abs(_z + (car.Z - _z) * t - b.Z) < 1.6 && _y + (1.1 - _y) * t < b.H) return false;
+        if (Trees)
+            foreach (var o in _others)
+                for (double t = 0; t < 0.97; t += 0.01)
+                {
+                    double x = _x + (car.X - _x) * t - o.X, y = _y + (1.1 - _y) * t, z = _z + (car.Z - _z) * t - o.Z;
+                    if (o.Kind == 1 ? x * x + z * z < 2 && y < 1.5 : x * x + z * z + Math.Pow(y - o.H, 2) < 1.8 * 1.8) return false;
+                }
         return true;
     }
 
@@ -158,7 +197,8 @@ public sealed class GameForm : Form
         _last = now;
         _usualStep += (dt / 1000 - _usualStep) * 0.05;
         double share = dt * 60 / 1000 * Math.Sqrt(Math.Tan(_fov * Math.PI / 360) / Math.Tan(35 * Math.PI / 180));
-        if (Springy)
+        if (_menu) _turnX = _turnY = 0;
+        if (Springy && FreecamOn)
         {
             _yawGoal += _turnX / 2.67 * share;
             _pitchGoal -= _turnY / 2.67 * 0.75 * share;
@@ -183,19 +223,27 @@ public sealed class GameForm : Form
         foreach (var k in Down) HeldMs[k] = HeldMs.GetValueOrDefault(k) + dt;
         double Dir(Keys a, Keys b) => (Down.Contains(a) ? 1 : 0) - (Down.Contains(b) ? 1 : 0);
         if (_rollKeys.Count == 0) _rollIgnored = false;
-        if (!_rollIgnored) _rollGoal += Dir(Keys.C, Keys.Z) * 90 * dt / 1000;
+        if (!_rollIgnored && Tilts && FreecamOn) _rollGoal += Dir(Keys.C, Keys.Z) * 90 * dt / 1000;
         for (double left = dt / 1000; left > 0; left -= 0.002) // the same slow spring as the real freecam
         {
             const double w = 2 * Math.PI;
             _rollSpeed += (w * w * (_rollGoal - Roll) - 2 * w * _rollSpeed) * Math.Min(left, 0.002);
             Roll += _rollSpeed * Math.Min(left, 0.002);
         }
-        double speed = Down.Contains(Keys.ShiftKey) ? 4 : 16, blend = 1 - Math.Exp(-dt / 180);
+        if (ArrowsSpeedUp && FreecamOn) _flies = Math.Clamp(_flies + 0.75 * dt / 1000 * Dir(Keys.Up, Keys.Down), 0.01, 4);
+        double speed = (Down.Contains(Keys.ShiftKey) && ShiftSlows ? 4 : 16) * _flies, blend = 1 - Math.Exp(-dt / 180);
         double r = _yaw * Math.PI / 180, f = Dir(Keys.W, Keys.S), s = Dir(Keys.D, Keys.A);
         _vx += ((Math.Sin(r) * f + Math.Cos(r) * s) * speed - _vx) * blend;
         _vz += ((Math.Cos(r) * f - Math.Sin(r) * s) * speed - _vz) * blend;
         _vy += (Dir(Keys.E, Keys.Q) * speed - _vy) * blend;
         _x += _vx * dt / 1000; _y = Math.Max(0.5, _y + _vy * dt / 1000); _z += _vz * dt / 1000;
+        if (ThirdPerson && !FreecamOn)
+        {
+            if (!_was) (_px, _pz, _was) = (_x + 8 * Math.Sin(_yaw * Math.PI / 180), _z + 8 * Math.Cos(_yaw * Math.PI / 180), true);
+            double a = _yaw * Math.PI / 180, c = _pitch * Math.PI / 180;
+            (_x, _y, _z) = (_px - 8 * Math.Sin(a) * Math.Cos(c), Math.Max(0.5, 1.6 - 8 * Math.Sin(c)), _pz - 8 * Math.Cos(a) * Math.Cos(c));
+        }
+        else _was = false;
         if (Drive is { } drive)
         {
             var (cx, cz) = drive(now / 1000); var (nx, nz) = drive(now / 1000 + 0.05);
@@ -254,6 +302,11 @@ public sealed class GameForm : Form
         {
             if (_car is not { } car) return;
             CarAt = Screen(View(car.X, 1.1, car.Z));
+            CarBox = RectangleF.Empty;
+            OneCar(car, CarColour, true);
+        }
+        void OneCar((double X, double Z, double Heading) car, Color paint, bool mine)
+        {
             void Box(double from, double to, double half, double low, double high, Color c)
             {
                 (double X, double Z) At(double along, double side) => (car.X + Math.Sin(car.Heading) * along + Math.Cos(car.Heading) * side, car.Z + Math.Cos(car.Heading) * along - Math.Sin(car.Heading) * side);
@@ -264,24 +317,53 @@ public sealed class GameForm : Form
                     var v = new[] { View(a.X, low, a.Z), View(b.X, low, b.Z), View(b.X, high, b.Z), View(a.X, high, a.Z) };
                     if (v.Any(p => p.Z < 0.5)) return;
                     using var fill = new SolidBrush(Color.FromArgb((int)(c.R * shade), (int)(c.G * shade), (int)(c.B * shade)));
-                    g.FillPolygon(fill, v.Select(Screen).ToArray());
+                    var points = v.Select(Screen).ToArray();
+                    g.FillPolygon(fill, points);
+                    if (mine) foreach (var at in points) CarBox = CarBox.IsEmpty ? new(at, new(0.1f, 0.1f)) : RectangleF.Union(CarBox, new(at, new(0.1f, 0.1f)));
                 }
                 var roof = corners.Select(k => View(k.X, high, k.Z)).ToArray();
                 if (_y > high && roof.All(p => p.Z > 0.5)) using (var fill = new SolidBrush(c)) g.FillPolygon(fill, roof.Select(Screen).ToArray());
             }
             Box(-2.1, 2.1, 0.95, 0, 0.35, Color.FromArgb(24, 24, 26));
-            Box(-2.2, 2.2, 0.95, 0.35, 1.0, Color.FromArgb(40, 150, 96));
+            Box(-2.2, 2.2, 0.95, 0.35, 1.0, paint);
             Box(-1.3, 0.9, 0.8, 1.0, 1.6, Color.FromArgb(70, 88, 104));
         }
 
+        void Other((double X, double Z, double H, int Kind, Color C, double Heading) o)
+        {
+            if (o.Kind == 1) { OneCar((o.X, o.Z, o.Heading), o.C, false); return; }
+            var foot = View(o.X, 0, o.Z); var top = View(o.X, o.H, o.Z);
+            if (foot.Z < 1 || top.Z < 1) return;
+            using (var trunk = new Pen(Color.FromArgb(96, 70, 48), (float)(0.5 / foot.Z * focal))) g.DrawLine(trunk, Screen(foot), Screen(top));
+            var leaves = new Random((int)(o.H * 1000));
+            for (int i = 0; i < 16; i++)
+            {
+                double up = leaves.NextDouble() * 2.6 - 1.2, side = (leaves.NextDouble() - 0.5) * 2.4, size = 0.5 + leaves.NextDouble() * 0.7;
+                var at = Screen((top.X + side, top.Y + up, top.Z)); float r = (float)(size / top.Z * focal); double shade = 0.65 + leaves.NextDouble() * 0.5;
+                using var fill = new SolidBrush(Color.FromArgb((int)(o.C.R * shade), (int)(o.C.G * shade), (int)(o.C.B * shade)));
+                g.FillEllipse(fill, at.X - r, at.Y - r, 2 * r, 2 * r);
+            }
+        }
+
         bool drawn = false;
+        double Away(double px, double pz) => Math.Pow(px - _x, 2) + Math.Pow(pz - _z, 2);
+        var others = new Queue<(double X, double Z, double H, int Kind, Color C, double Heading)>(Trees ? _others.OrderByDescending(o => Away(o.X, o.Z)) : []);
+        void Until(double near)
+        {
+            while (true)
+            {
+                double next = others.Count > 0 ? Away(others.Peek().X, others.Peek().Z) : -1, own = !drawn && _car is { } k ? Away(k.X, k.Z) : -1;
+                if (Math.Max(next, own) <= near) return;
+                if (own >= next) { Car(); drawn = true; } else Other(others.Dequeue());
+            }
+        }
         var random = new Random(7);
         var blocks = Enumerable.Range(0, 70).Select(_ => (X: random.Next(-9, 10) * 6.0 + 3, Z: random.Next(-9, 10) * 6.0, H: random.Next(2, 14), Hue: random.Next(4)))
             .OrderByDescending(b => Math.Pow(b.X - _x, 2) + Math.Pow(b.Z - _z, 2));
         Color[] palette = [Color.FromArgb(214, 72, 58), Color.FromArgb(48, 104, 190), Color.FromArgb(232, 132, 44), Color.FromArgb(226, 226, 230)];
         foreach (var b in blocks)
         {
-            if (!drawn && _car is { } k && Math.Pow(b.X - _x, 2) + Math.Pow(b.Z - _z, 2) < Math.Pow(k.X - _x, 2) + Math.Pow(k.Z - _z, 2)) { Car(); drawn = true; } // far things first
+            Until(Away(b.X, b.Z)); // far things first
             var c = palette[b.Hue];
             void Face(double x0, double z0, double x1, double z1, double shade)
             {
@@ -296,9 +378,22 @@ public sealed class GameForm : Form
             if (_x < b.X - s) Face(b.X - s, b.Z - s, b.X - s, b.Z + s, 0.75);
             if (_x > b.X + s) Face(b.X + s, b.Z - s, b.X + s, b.Z + s, 0.85);
         }
-        if (!drawn) Car();
-        if (FreecamOn) return;
+        Until(-0.5);
+        if (ThirdPerson && (FreecamOn ? _px != 0 || _pz != 0 : true))
+        {
+            var foot = View(_px, 0, _pz); var top = View(_px, 2.6, _pz);
+            if (foot.Z > 1 && top.Z > 1)
+            {
+                var (a, b) = (Screen(top), Screen(foot)); float wide = (b.Y - a.Y) * 0.4f;
+                g.FillRectangle(Brushes.SteelBlue, a.X - wide / 2, a.Y + wide * 0.6f, wide, (b.Y - a.Y) * 0.4f);
+                g.FillRectangle(Brushes.DarkOliveGreen, a.X - wide / 3, a.Y + wide * 0.6f + (b.Y - a.Y) * 0.4f, wide * 2 / 3, (b.Y - a.Y) * 0.36f);
+                g.FillEllipse(Brushes.Gold, a.X - wide / 3, a.Y, wide * 2 / 3, wide * 0.7f);
+            }
+        }
         g.ResetTransform();
+        if (_menu) { g.Clear(Color.FromArgb(44, 46, 54)); for (int i = 0; i < 6; i++) g.FillRectangle(Brushes.DimGray, w * 0.3f, h * (0.2f + i * 0.1f), w * 0.4f, h * 0.07f); }
+        if (FreecamOn && HidesPointer) return;
+        if (_virtual != null) return;
         var at = PointToClient(_pointer);
         _pointer = Cursor.Position;
         Point[] arrow = [new(at.X, at.Y), new(at.X, at.Y + 17), new(at.X + 5, at.Y + 12), new(at.X + 12, at.Y + 12)];
