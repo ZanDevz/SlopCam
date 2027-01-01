@@ -66,7 +66,7 @@ Missing packets are sent again when asked for, for up to 0.7 seconds. Only then 
 | --- | --- | --- |
 | epoch | `u8` | changes when the phone starts counting from zero again |
 | flags | `u16` | 1 aim, 16 hold right mouse |
-| yaw, pitch | `f32` | degrees since the start, not since the last packet |
+| yaw, pitch | `f32` | running totals in degrees, not since the last packet. Yaw counts from the start; pitch 0 is 10 degrees below the horizon |
 | tilt | `f32` | how far the picture leans, clockwise, in degrees |
 | moveX, moveY, moveZ | `f32` | -1 to 1 |
 | zoom | `f32` | total zoom in doublings: 0 is 1×, 1 is 2×, -1 is .5× |
@@ -76,6 +76,10 @@ Missing packets are sent again when asked for, for up to 0.7 seconds. Only then 
 Tilt and shake never reach the game: most freecams have no key for leaning, and all of them smooth a shake away. The phone does them to its own picture, and the PC to recordings (after they end) and photos. For that, more is filmed than shown; `shown` in the status says which part, by its width over height, is meant to be seen.
 
 Angles and zoom are running totals. A lost packet therefore costs nothing: the next one carries the full answer.
+Yaw is sent on as differences: which way is north means nothing. Pitch must agree with the game, which never tells where its camera
+looks. So `PitchKeeper` pushes the camera to the ground once when freecam comes on, and from there works out where it is, with the
+freecam's spring and its stops at straight up and down. Near those stops it pushes against them again, which wipes out any error.
+
 If no packet arrives for 300 ms, the PC releases every key and mouse button.
 
 ## Following an object

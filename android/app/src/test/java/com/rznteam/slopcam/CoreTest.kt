@@ -156,27 +156,74 @@ class CoreTest {
     private fun bent(d: Double) = (87 * sin((d / 87).coerceIn(-Math.PI / 2, Math.PI / 2))).toFloat()
     private val start = -10f // how a freecam usually looks when it is switched on
 
-    @Test fun aHeldPhoneLooksLevelWhereverItWasWhenTheFreecamStarted() {
-        // On the table, as on 31 December: it was picked up, and the camera got stuck staring at the roof.
-        // Otherwise it is held as the user likes it, even above the face.
-        for ((began, level) in listOf(90.0 to 30.0, 70.0 to 30.0, 35.0 to 35.0, 15.0 to 15.0, -55.0 to -55.0)) for (gain in listOf(1f, 1.3f)) {
+    @Test fun anUprightPhoneLooksStraightAheadWhereverItWasWhenTheFreecamStarted() {
+        // It used to be that the way of holding it at the start counted as level. Stood up later, the camera then looked at the sky.
+        for (began in listOf(90.0, 68.0, 50.0, 30.0, 0.0, -55.0)) for (gain in listOf(1f, 1.3f)) {
             val m = engine().apply { gyroGain = gain }
-            m.rest(began); m.reset(); m.rest(began)
+            m.rest(began); m.reset(); m.rest(began, 0.01)
             assertEquals("no jump at first", 0f, m.step(1 / 120.0, 0f).pitch, 2.5f)
-            m.tip(began, level)
-            assertEquals("level, begun at $began", 0f, m.settle(3.0).pitch + start, 1f)
-            m.tip(level, level - 30)
+            m.rest(began)
+            assertEquals("looks where it points, begun at $began", bent(-began * gain), m.settle(3.0).pitch + start, 1f)
+            m.tip(began, 0.0)
+            assertEquals("upright is straight ahead, begun at $began", 0f, m.settle(3.0).pitch + start, 1f)
+            m.tip(0.0, -30.0)
             assertEquals("30 up", bent(30.0 * gain), m.settle(1.0).pitch + start, 1f)
-            m.tip(level - 30, level + 40)
+            m.tip(-30.0, 40.0)
             assertEquals("40 down", bent(-40.0 * gain), m.settle(1.0).pitch + start, 1.5f)
         }
+    }
+
+    @Test fun aQuickGyroTurnsFasterButStillAnswersAllTheWayDownAndUp() {
+        // On 1 January, with the gyro at 2.5x, the camera stood at one of its ends 62 % of the time.
+        val m = engine().apply { gyroGain = 2.545f }
+        m.rest(0.0); m.reset(); m.rest(0.0); m.settle(3.0)
+        for (way in listOf(1, -1)) {
+            var before = 0f
+            for (back in listOf(30, 50, 70, 85)) { m.tip(if (back == 30) 0.0 else way * (back - if (back == 85) 15.0 else 20.0), way * back.toDouble())
+                val now = abs(m.settle(1.0).pitch + start); assertTrue("moves on at $back: $before to $now", now - before > 3f); before = now }
+            assertTrue("and gets there: $before", before > 80f)
+            m.tip(way * 85.0, way * 70.0)
+            assertTrue("comes back at once", before - abs(m.settle(1.0).pitch + start) > 3f)
+            m.tip(way * 70.0, 0.0)
+            assertEquals("upright is straight ahead", 0f, m.settle(1.0).pitch + start, 1f)
+        }
+        val turned = engine().apply { gyroGain = 2.5f; turn(doubleArrayOf(0.0, -1.0, 0.0), doubleArrayOf(0.0, 1.0, 0.0)) }.settle().yaw
+        assertEquals("the whole speed counts sideways", 225f, turned, 0.5f)
+    }
+
+    @Test fun aFingerNudgesTheHeightButUprightStaysStraight() {
+        val m = engine().apply { gyroGain = 1f }
+        m.rest(0.0); m.reset(); m.rest(0.0); m.settle(3.0)
+        m.drag(0f, 25f); m.release(0f, 0f); m.rest(0.0)
+        assertEquals("stays while the phone rests", 25f, m.settle(2.0).pitch + start, 1f)
+        for (i in 1..3) { m.tip(0.0, 40.0); m.tip(40.0, -40.0); m.tip(-40.0, 0.0) }
+        assertEquals(0f, m.settle(2.0).pitch + start, 2f)
+    }
+
+    @Test fun switchingTheGyroOffAndOnKeepsUprightStraight() {
+        val m = engine().apply { gyroGain = 1f }
+        m.rest(0.0); m.reset(); m.rest(0.0); m.settle(3.0)
+        m.gyroOn = false; m.tip(0.0, 50.0); m.settle(1.0)
+        m.gyroOn = true; m.straightAhead(); m.rest(50.0)
+        assertEquals(bent(-50.0), m.settle(3.0).pitch + start, 1f)
+        m.tip(50.0, 0.0)
+        assertEquals(0f, m.settle(2.0).pitch + start, 1f)
+    }
+
+    @Test fun afterFollowingSomethingItFindsBackWhileThePhoneMoves() {
+        val m = engine().apply { gyroGain = 1f }
+        m.rest(0.0); m.reset(); m.rest(0.0); m.settle(3.0)
+        m.follow(); m.rest(0.0); m.land(40f, -20f); m.rest(0.0)
+        assertEquals("rests on what it followed", -20f, m.settle(2.0).pitch, 1f)
+        for (i in 1..3) { m.tip(0.0, 40.0); m.tip(40.0, -40.0); m.tip(-40.0, 0.0) }
+        assertEquals("upright is straight ahead again", 0f, m.settle(2.0).pitch + start, 2f)
     }
 
     @Test fun theCameraAnswersAllTheWayUpAndDown() {
         // As held on 31 December: 53 to 65 degrees up for a long time. With a hard end nothing moved there.
         for (gain in listOf(1f, 1.3f)) {
             val m = engine().apply { gyroGain = gain }
-            m.rest(15.0); m.reset(); m.settle(3.0)
+            m.rest(15.0); m.reset(); m.rest(15.0); m.settle(3.0)
             var at = 15.0; var before = m.settle(0.5).pitch
             for (next in listOf(-20.0, -40.0, -55.0, -65.0, -75.0)) {
                 m.tip(at, next); at = next
@@ -188,26 +235,26 @@ class CoreTest {
 
     @Test fun pastStraightUpItWaitsAndComesBackInTheSamePlace() {
         val m = engine().apply { gyroGain = 1.3f }
-        m.rest(15.0); m.reset(); m.settle(3.0)
+        m.rest(15.0); m.reset(); m.rest(15.0); m.settle(3.0)
         m.tip(15.0, -100.0)
         assertEquals(87f, m.settle(1.0).pitch + start, 0.5f)
-        m.tip(-100.0, 15.0)
+        m.tip(-100.0, 0.0)
         assertEquals("upright is level again", 0f, m.settle(1.0).pitch + start, 1.5f)
     }
 
     @Test fun centerMakesAnyWayOfHoldingItTheStart() {
         val m = engine().apply { gyroGain = 1f }
-        m.rest(85.0); m.reset(); m.settle(3.0)
+        m.rest(85.0); m.reset(); m.rest(85.0); m.settle(3.0)
         assertTrue("says how to hold it", run { m.settle(6.0); m.heldOddly() })
         m.center()
-        assertEquals("looks where it looked at the start", 0f, m.settle(2.0).pitch, 0.5f)
+        assertEquals("looks straight ahead", 0f, m.settle(2.0).pitch + start, 0.5f)
         m.rest(85.0); m.tip(85.0, 65.0)
-        assertEquals("and goes on from there", bent(10.0) + 10f, m.settle(1.0).pitch, 1f)
+        assertEquals("and goes on from there", bent(20.0), m.settle(1.0).pitch + start, 1f)
     }
 
     @Test fun aGameThatWasAwayFindsItsCameraWhereItWas() {
         val m = engine().apply { gyroGain = 1f }
-        m.rest(15.0); m.reset(); m.settle(3.0)
+        m.rest(15.0); m.reset(); m.rest(15.0); m.settle(3.0)
         m.tip(15.0, 45.0); m.drag(50f, 0f); m.release(0f, 0f)
         val before = m.settle(1.0)
         m.tip(45.0, 15.0) // meanwhile
@@ -215,16 +262,16 @@ class CoreTest {
         m.resume(before.yaw, before.pitch)
         val after = m.step(1 / 120.0, 0f)
         assertEquals(before.yaw, after.yaw, 0.1f); assertEquals(before.pitch, after.pitch, 1.5f)
-        assertEquals("then it goes to where the phone points", 0f, m.settle(3.0).pitch + start, 1f)
+        assertEquals("then it goes to where the phone points", bent(-15.0), m.settle(3.0).pitch + start, 1f)
         assertEquals(before.yaw, m.settle(0.1).yaw, 0.1f)
     }
 
     @Test fun leaningFarOverIsATiltAndNotAFall() {
         // 22:40:27 on 31 December: leaned back 30 degrees and rolled past 90, the camera dropped by 55 degrees and the tilt was gone.
-        val m = engine(); val b = Math.toRadians(30.0); m.rest(30.0); m.reset(); m.settle(2.0)
+        val m = engine(); val b = Math.toRadians(30.0); m.rest(30.0); m.reset(); m.rest(30.0); m.settle(2.0)
         fun roll(from: Int, to: Int) { for (i in 1..80) { val a = Math.toRadians(from + (to - from) * i / 80.0); clock += 5_000_000
             m.onGyro(0f, 0f, (-Math.toRadians((to - from) / 0.4)).toFloat(), (-sin(a) * cos(b) * 9.81).toFloat(), (cos(a) * cos(b) * 9.81).toFloat(), (sin(b) * 9.81).toFloat(), clock)
-            val o = m.step(0.005, 0f); assertEquals("pitch at $i", 10f, o.pitch, 6f) } }
+            val o = m.step(0.005, 0f); assertEquals("pitch at $i", bent(-30.0), o.pitch + start, 6f) } }
         roll(0, 95)
         assertTrue("still leans: ${m.settle(0.2).pose.angle}", abs(m.settle(0.2).pose.angle) > 50f)
         roll(95, 0)
@@ -289,7 +336,7 @@ class CoreTest {
         val first = m.step(1 / 120.0, 0f)
         assertTrue("no jump, was ${first.yaw}", first.yaw > 80f)
         val end = m.settle(2.0)
-        assertEquals(0f, end.yaw, 0.01f); assertEquals(0f, end.pitch, 0.01f)
+        assertEquals(0f, end.yaw, 0.01f); assertEquals("straight ahead", 0f, end.pitch + start, 0.05f)
     }
 
     /** A quick swing around several axes at once, with "up" coming 52 ms late as on a real phone, or right on time. */
@@ -428,7 +475,7 @@ class CoreTest {
         assertEquals(120f, after.yaw, 0.1f); assertEquals(15f, after.pitch, 0.1f)
         m.turn(doubleArrayOf(0.0, -1.0, 0.0), up)
         val end = m.settle(1.0)
-        assertEquals("from there the phone goes on", 210f, end.yaw, 0.5f); assertEquals(15f, end.pitch, 0.5f)
+        assertEquals("from there the phone goes on", 210f, end.yaw, 0.5f); assertTrue("and finds back to its own height: ${end.pitch}", end.pitch < 6f)
     }
 
     @Test fun aPhoneLyingStillDoesNotCreep() {

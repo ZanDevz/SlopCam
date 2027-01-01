@@ -44,6 +44,7 @@ class MotionEngine {
     private var pitch = START_PITCH
     private var anchor = 0.0 // what the pitch is when the phone stands exactly upright
     private var anchored = false
+    private var landed = false // something was followed just now: do not swing away from it at once
     private val smoothYaw = TwoPole()
     private val smoothPitch = TwoPole().apply { set(START_SEEN) }
     // Pans that play out over time: the return to centre and the calibration turn.
@@ -117,8 +118,8 @@ class MotionEngine {
      * Works the same upright, leaned back and lying flat in the lap, where "which way does the back camera look" has no
      * answer and jumps by half a turn. Turning about the true vertical is always yaw, and never anything else; tipping the
      * phone's top is always pitch. Pitch is absolute, like on a real camera: the same way of holding the phone always
-     * looks at the same height, and one in the hand looks level even if the phone lay on the table at the start. Rolling it like a steering wheel tilts the camera while the phone stands, and turns the
-     * camera when it lies flat, because there it is a turn about the vertical.
+     * looks at the same height, and an upright one looks straight ahead. Rolling it like a steering wheel tilts the camera
+     * while the phone stands, and turns the camera when it lies flat, because there it is a turn about the vertical.
      */
     @Synchronized
     fun onGyro(wx: Float, wy: Float, wz: Float, gx: Float, gy: Float, gz: Float, timeNs: Long) {
@@ -127,7 +128,8 @@ class MotionEngine {
         gravitySinceGyro = 0
         follow(wx, wy, wz, gx, gy, gz, dt)
         if (!pose(up[0], up[1], up[2])) return
-        if (!gyroOn || following) { nodKnown = false; anchored = false; return }
+        if (following) { nodKnown = false; return }
+        if (!gyroOn) { nodKnown = false; anchored = false; return }
         if (dt <= 0 || dt > 0.1) { nodKnown = false; return }
         // A phone lying still still reports a little turning. Learn it, or the view creeps away.
         val off = sqrt((wx - drift[0]).pow(2) + (wy - drift[1]).pow(2) + (wz - drift[2]).pow(2))
@@ -158,8 +160,8 @@ class MotionEngine {
 
         // Gravity knows how far the phone is tipped, the gyro only guesses. Correct while it moves, where nobody sees it.
         val byGravity = nodSeen + around(nodNow - nodSeen)
-        if (!nodKnown) { nodSeen = byGravity; nodKnown = true; if (anchored) jumpTo(ideal(), SLOWLY) }
-        if (!anchored) { anchor = pitch - nodSeen * 180 / PI * gyroGain; anchored = true }
+        if (!nodKnown) { nodSeen = byGravity; nodKnown = true; if (anchored && !landed) jumpTo(ideal(), SLOWLY); landed = false }
+        if (!anchored) { anchor = pitch - nodSeen * 180 / PI * nodGain; anchored = true }
         nodSeen += pitchRate * dt
         val wrong = around(byGravity - nodSeen)
         val speed = sqrt(tx * tx + ty * ty + tz * tz)
@@ -167,26 +169,33 @@ class MotionEngine {
         nodSeen += fix
         if (abs(nodSeen) > PI) { // somebody turned the phone all the way over
             val turn = if (nodSeen > 0) 2 * PI else -2 * PI
-            nodSeen -= turn; jumpTo(pitch - turn * 180 / PI * gyroGain, SLOWLY)
+            nodSeen -= turn; jumpTo(pitch - turn * 180 / PI * nodGain, SLOWLY)
         }
 
         turnSpeed += (hypot(yawRate, pitchRate) * 180 / PI - turnSpeed) * (1 - exp(-dt / 0.03))
         // Close up, the same movement of the hand covers far more of the picture.
         val closer = 2.0.pow(zoomNow + zoomShift)
-        val scale = 180 / PI * gyroGain / sqrt(max(1.0, closer))
-        yaw += yawRate * dt * scale
-        pitch += (pitchRate * dt + fix) * scale
-        // What a zoomed-in stretch left over goes away again while the phone moves.
+        val scale = 180 / PI / sqrt(max(1.0, closer))
+        yaw += yawRate * dt * scale * gyroGain
+        pitch += (pitchRate * dt + fix) * scale * nodGain
+        // What a zoomed-in stretch, a finger or following something left over goes away again while the phone moves.
         if (closer < 1.2) pitch += (ideal() - pitch) * (1 - exp(-dt * speed.coerceAtMost(1.0)))
     }
 
     /**
-     * How far leaned back counts as looking straight ahead: the way the phone is held when the freecam starts. A phone that
-     * lies on the table then will be picked up, so for that one it is how most people hold it.
+     * From now on an upright phone looks straight ahead, whatever was before; the camera swings there. Whoever holds it another
+     * way, in bed perhaps, taps "center".
      */
-    private fun straight(back: Double) = if (back <= NEUTRAL + 10) back else max(NEUTRAL, 2 * NEUTRAL + 20 - back)
+    @Synchronized
+    fun straightAhead() { anchor = 0.0; anchored = true; nodKnown = false; landed = false }
 
-    private fun ideal() = anchor + nodSeen * 180 / PI * gyroGain
+    /**
+     * Up and down goes at most this much quicker than the phone, however quick the gyro is set: then the camera looks at the
+     * ground when the phone does, and answers all the way there. At 2.5x it had arrived half way, and coming back up did
+     * nothing at first. Turning has no such end, so there the whole speed counts.
+     */
+    private val nodGain get() = min(gyroGain, MOST_NOD).toDouble()
+    private fun ideal() = anchor + nodSeen * 180 / PI * nodGain
     private fun around(angle: Double) = (angle + 3 * PI).mod(2 * PI) - PI
     private fun along(ux: Double, uy: Double) = if (upright > 0) sqrt(uy * uy + upright * ux * ux) else uy
 
@@ -199,7 +208,7 @@ class MotionEngine {
     }
 
     /** A finger moves the pitch: straight up and straight down are the end. */
-    private fun push(by: Double) { if (by != 0.0) { pitch = raw(seen(pitch) + by); anchored = false } }
+    private fun push(by: Double) { if (by != 0.0) pitch = raw(seen(pitch) + by) }
 
     /**
      * Many phones report "up" late: 50 ms on one with a MediaTek chip, enough to be 10 degrees off in a quick turn, which
@@ -264,8 +273,7 @@ class MotionEngine {
         glideYaw = 0.0; glidePitch = 0.0; easeYaw = 0.0; easePitch = 0.0
         zoomTarget = 0.0; zoomNow = 0.0; zoomSpeed = 0.0
         hitAge = 10.0
-        anchored = gyroOn && holdKnown
-        if (anchored) { anchor = straight(-nodNow * 180 / PI) * gyroGain; nodSeen = nodNow; jumpTo(ideal(), SLOWLY) }
+        straightAhead()
     }
 
     /** The game was away for a moment with its freecam still on: the camera is where it was, but the phone has moved. */
@@ -298,14 +306,14 @@ class MotionEngine {
 
     val isFollowing get() = synchronized(this) { following }
 
-    /** The PC let go of it. The camera now looks here, counted like [Output]; the way the phone is held now goes with that. */
+    /** The PC let go of it. The camera now looks here, counted like [Output]. It goes back to where the phone points while the phone moves. */
     @Synchronized
     fun land(yawNow: Float, pitchNow: Float) {
         if (!following) return
         following = false
         yaw = yawNow.toDouble(); smoothYaw.set(yaw); easeYaw = 0.0
         pitch = raw(pitchNow + START_SEEN); smoothPitch.set(seen(pitch)); easePitch = 0.0
-        steerSpeed = 0.0; steerGoal = 0.0; anchored = false
+        steerSpeed = 0.0; steerGoal = 0.0; landed = true
         landings++
     }
 
@@ -328,12 +336,12 @@ class MotionEngine {
         glidePitch = pitchSpeed.toDouble().coerceIn(-MAX_GLIDE, MAX_GLIDE)
     }
 
-    /** Pans back to where the camera looked at the start. The way the phone is held now counts as looking there. */
+    /** Looks straight ahead, and the way it did at the start. The way the phone is held now counts as upright. */
     @Synchronized
     fun center() {
         if (following) return
         easeYaw += yaw; smoothYaw.shift(-yaw); yaw = 0.0
-        jumpTo(START_PITCH, QUICK); anchored = false
+        jumpTo(0.0, QUICK); anchored = false
         glideYaw = 0.0; glidePitch = 0.0
     }
 
@@ -524,6 +532,7 @@ class MotionEngine {
         private const val MAX_DRIFT = 0.03
         private const val SLACK = 2.0
         private const val MAX_PITCH = 87.0
+        private const val MOST_NOD = 1.3f
         /**
          * The camera slows down softly on the way to straight up or down and gets there when the phone does. With a hard end it
          * would stick to the roof while the phone still has a third of its way to go.
@@ -531,8 +540,7 @@ class MotionEngine {
         private fun seen(pitch: Double) = MAX_PITCH * sin((pitch / MAX_PITCH).coerceIn(-PI / 2, PI / 2))
         private fun raw(seen: Double) = MAX_PITCH * asin((seen / MAX_PITCH).coerceIn(-1.0, 1.0))
         private val START_SEEN get() = seen(START_PITCH)
-        private const val START_PITCH = -10.0 // the game does not say how the camera looks at first; this is usual
-        private const val NEUTRAL = 30.0
+        private const val START_PITCH = -10.0 // what the PC takes for 0; it sees to it that the game's camera is there
         private const val QUICK = 0.16
         private const val SLOWLY = 0.35
         private const val HIT = 0.055

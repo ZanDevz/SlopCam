@@ -11,13 +11,14 @@
 *Tampilan aplikasi Android. Gambar di dalamnya dari game contoh milik proyek ini. Lihat juga [bentuk kotak](docs/images/square.png), [horizontal](docs/images/horizontal.png), dan [mode foto](docs/images/photo.png).*
 
 - Aplikasi sungguhan di PC dan HP, tanpa browser dan tanpa HTTPS
-- Pakai gyro, atau geser dengan jari kalau HP tidak punya gyro
+- Pakai gyro, atau geser dengan jari kalau HP tidak punya gyro. HP tegak berarti kamera lurus ke depan, seperti kamera sungguhan. Lebih suka memegangnya rebah? Ketuk **Tengah**, dan posisi itu jadi lurus
+- Begitu freecam menyala, kamera menunduk ke tanah sekitar satu detik lalu naik lagi. Itu disengaja: game tidak memberi tahu arah kameranya, jadi SlopCam mencarinya dulu. Tunggu sampai selesai
 - Kontrol baru terbuka setelah freecam menyala, jadi kursor dan pemainmu tidak pernah bergerak sendiri
 - **Belok**: geser kendali kemudi di kiri bawah dan kamera berbelok halus, tanpa memutar badan. Sambil berjalan, jalurnya melengkung
 - **Lacak benda**: ketuk tombol lacak, lalu ketuk mobil atau pemain di gambar. Kamera menjaganya tetap di tengah. Kalau tertutup sebentar, SlopCam mencarinya lagi
 - **Jalan pelan**: hanya jalannya yang melambat, putarannya tetap normal
 - **Ikut miring**: miringkan HP, gambarnya ikut miring di layar HP, di video, dan di foto. Jendela Roblox di PC tetap tegak, karena freecam kebanyakan game tidak punya tombol miring. Tombol **Luruskan** mengembalikannya tepat ke 0°. Getaran (**Genggam**, **Jalan kaki**, **Mobil**, **Benturan**) bekerja dengan cara yang sama
-- **Zoom dari mouse PC** ikut tampil di HP. Untuk itu program PC membaca roda mouse selama HP terhubung: hanya rodanya, tidak pernah keyboard, dan tidak ada yang disimpan
+- **Zoom dari mouse PC** ikut tampil di HP. Untuk itu program PC membaca roda mouse selama HP terhubung, dan gerak naik-turunnya supaya kamera tetap lurus kalau mouse tersenggol. Tombol mouse dan keyboard tidak pernah dibaca, dan tidak ada yang disimpan
 - Bentuk video: vertikal, horizontal, kotak, atau Auto yang mengikuti jendela Roblox di PC
 - Aplikasinya tegak, dengan mode **Video** (galeri, joystick, rekam) dan **Foto** (rana di tengah)
 - Zoom halus dari .5× sampai 5×: ketuk lensa, geser roda zoom, atau cubit

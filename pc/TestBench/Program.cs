@@ -336,7 +336,7 @@ sealed class Check(GameForm form)
         double yaw = form.Yaw, pitch = form.Pitch;
         await Hold(1);
         Expect(status.GetProperty("track").GetString() == "off" && Math.Abs(form.Yaw - yaw) < 0.7 && Math.Abs(form.Pitch - pitch) < 0.7, $"after letting go the camera rests (moved {form.Yaw - yaw:0.00}, {form.Pitch - pitch:0.00})");
-        Expect(Math.Abs(s.Pitch - (form.Pitch - -8)) < 3, $"and the phone knows how far up it looks ({s.Pitch:0.0}, really {form.Pitch + 8:0.0})");
+        Expect(Math.Abs(s.Pitch - 10 - form.Pitch) < 3, $"and the phone knows how far up it looks ({s.Pitch - 10:0.0}, really {form.Pitch:0.0})");
 
         // The car drives away for good.
         await phone.SendAsync(ClientMessage.Track, 1);
@@ -361,6 +361,8 @@ sealed class Check(GameForm form)
         var game = new GameWindow([Process.GetCurrentProcess().ProcessName]);
         await using var server = new CamServer(key, game, 0, Path.Combine(Path.GetTempPath(), "slopcam-test")) { KeepCopies = false };
         server.Start();
+        // Somebody may be using SlopCam at the same time; its ffmpeg is none of our business.
+        var others = Process.GetProcessesByName("ffmpeg").Select(p => p.Id).ToHashSet();
 
         using (var stranger = new FakePhone())
             Expect(!await stranger.ConnectAsync(server.Port, RandomNumberGenerator.GetBytes(16)), "a phone with the wrong key is refused");
@@ -394,10 +396,35 @@ sealed class Check(GameForm form)
         Expect(server.Freecam.State == FreecamState.Missing, $"a game without freecam is recognised ({server.Freecam.State})");
         form.FreecamAllowed = true;
         int pressed = form.FreecamToggles;
+        form.StartsAt = -55;
         await phone.SendAsync(ClientMessage.Freecam, 1);
         await WaitFor(() => server.Freecam.State == FreecamState.On, 5000);
         Expect(server.Freecam.State == FreecamState.On && form.FreecamOn, $"the freecam button turns it on and sees that it is on ({server.Freecam.State}, really {form.FreecamOn})");
         Expect(form.FreecamToggles == pressed + 1, $"it presses Shift+P once (got {form.FreecamToggles - pressed})");
+
+        // The player looked down when the freecam came on. An upright phone looks straight ahead all the same, also after the
+        // camera ran into its ends. The game counts from the horizon, the phone from 10 degrees below it.
+        form.TopMost = true;
+        form.Springy = true;
+        double began = form.StartsAt;
+        var u = new ControlState { Epoch = 1, Flags = ControlFlags.Aim | ControlFlags.HoldRight, Pitch = 10 };
+        async Task Tip(double to, double wait)
+        {
+            for (double from = u.Pitch, n = Math.Ceiling(Math.Abs(to + 10 - from) / 1.2), i = 1; i <= n; i++) { u = u with { Pitch = (float)(from + (to + 10 - from) * i / n) }; phone.Control(u); await Precise(8.3); }
+            for (var t = Stopwatch.StartNew(); t.Elapsed.TotalSeconds < wait;) { phone.Control(u); await Precise(8.3); }
+        }
+        await Tip(0, 3);
+        var levels = new List<double> { form.Pitch };
+        foreach (double end in new[] { -87.0, 87, -87 })
+        {
+            await Tip(end, 0.8);
+            levels.Add(form.Pitch);
+            await Tip(0, 1.2);
+            levels.Add(form.Pitch);
+        }
+        Expect(levels.Where((_, i) => i % 2 == 0).All(l => Math.Abs(l) < 4) && levels[1] < -85 && levels[3] > 85 && levels[5] < -85,
+            $"an upright phone looks straight ahead, begun at {began:0}, and after all the way down, up and down ({string.Join(", ", levels.Select(l => $"{l:0.0}"))})");
+        form.Springy = false;
 
         // Pan 90 degrees right and 20 up over one second at 120 Hz, losing every fourth packet.
         form.TopMost = true;
@@ -556,7 +583,7 @@ sealed class Check(GameForm form)
         await WaitFor(() => server.PhoneAddress == null, 2000);
         Expect(server.PhoneAddress == null, "server notices that the phone left");
         await Task.Delay(700);
-        Expect(server.Status().Video != "live" || Process.GetProcessesByName("ffmpeg").Length == 0, "capture stops with no phone connected");
+        Expect(server.Status().Video != "live" || Process.GetProcessesByName("ffmpeg").All(p => others.Contains(p.Id)), "capture stops with no phone connected");
     }
 
     /// <summary>Windows only lets the program that got the last input take focus, so tap an unassigned key first.</summary>

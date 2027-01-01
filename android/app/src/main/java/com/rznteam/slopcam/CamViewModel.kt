@@ -284,7 +284,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
     }
 
     fun toggleGyro() { if (!hasGyro) show(Note.NO_GYRO, 4000) else setGyro(!gyroOn) }
-    private fun setGyro(on: Boolean) { gyroOn = on; motion.gyroOn = on }
+    private fun setGyro(on: Boolean) { gyroOn = on; motion.gyroOn = on; if (on) motion.straightAhead() }
     fun chooseShake(kind: Shake) { shake = kind; motion.shake = kind }
     fun toggleDolly() { dolly = !dolly; motion.dolly = dolly }
     fun toggleTilt() { if (!device.tilt) show(Note.NO_TILT, 4000) else change(settings.copy(followRoll = !settings.followRoll)) }

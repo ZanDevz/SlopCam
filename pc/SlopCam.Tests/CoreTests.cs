@@ -130,6 +130,8 @@ public class MapperTests
     }
 
     void Settle() { for (int i = 0; i < 200; i++) _map.Glide(0.008); }
+    /// <summary>Waits until the camera has been to the ground and back, as it does whenever a freecam starts.</summary>
+    void Start() { _map.Apply(Aim); Settle(); Settle(); Assert.True(_map.KnowsPitch); (_sink.X, _sink.Y) = (0, 0); }
 
     /// <summary>The spring inside Roblox's freecam, fed the way a 60 fps game feeds it.</summary>
     static double[] ThroughFreecam(double[] mousePerFrame, double fps = 60)
@@ -164,7 +166,7 @@ public class MapperTests
                 yaw += (_sink.X - x) / 2.67 * 60 / rate; pitch -= (_sink.Y - y) / 2.67 * 0.75 * 60 / rate; effort += (_sink.Units - w) / 120.0 * 2.5 * 60 / rate;
             }
         }
-        _map.Apply(Aim);
+        Start();
         Run(Aim with { Yaw = 90, Pitch = -20 }, 125, fps);
         for (int i = 0; i < 200; i++) { int x = _sink.X, y = _sink.Y; _map.Glide(0.008); yaw += (_sink.X - x) / 2.67 * 60 / fps; pitch -= (_sink.Y - y) / 2.67 * 0.75 * 60 / fps; }
         Assert.InRange(yaw, 89.5, 90.5);
@@ -179,7 +181,7 @@ public class MapperTests
     [Fact]
     public void Knows_when_the_view_moves()
     {
-        _map.Apply(Aim);
+        Start();
         void Turn(double degreesPerSecond) { for (int i = 1; i <= 60; i++) { _yaw += degreesPerSecond / 125; _map.Apply(Aim with { Yaw = (float)_yaw }); _map.Glide(0.008); } }
         Turn(2); // a hand that tries to hold still
         Assert.False(_map.Moving);
@@ -262,7 +264,7 @@ public class MapperTests
     {
         // Looking up and down once a second, with the small tremor of a hand and packets that come unevenly.
         var r = new Random(5);
-        _map.Apply(Aim);
+        Start();
         double sent = 0, needed = 0, before = 0;
         for (int i = 1; i <= 1000; i++)
         {
@@ -290,7 +292,7 @@ public class MapperTests
     [Fact]
     public void Letting_go_waits_for_the_last_bit_of_movement()
     {
-        _map.Apply(Aim);
+        Start();
         _map.Apply(Aim with { Yaw = 30 });
         _map.Apply(Aim with { Yaw = 30, Flags = 0 });
         _map.Glide(0.008);

@@ -51,7 +51,7 @@ public sealed class CamServer : IAsyncDisposable
     public Tuning? Tuning
     {
         get => _tuning;
-        set { lock (_inputGate) { _tuning = value; _mapper.Tuning = value ?? new(); } }
+        set { lock (_inputGate) { _tuning = value; _mapper.Tuning = value ?? new(); _mapper.ForgetPitch(); } }
     }
     Tuning? _tuning;
     /// <summary>Raised with freshly measured values, so that they can be kept.</summary>
@@ -475,6 +475,12 @@ public sealed class CamServer : IAsyncDisposable
     public void WheelTurned(int units)
     {
         lock (_inputGate) if (Freecam.State == FreecamState.On && _game.Focused && _calibration != "running") _mapper.WheelTurned(units);
+    }
+
+    /// <summary>The PC's own mouse was moved down by this many counts, or up if it is negative.</summary>
+    public void MouseMoved(int down)
+    {
+        lock (_inputGate) if (Freecam.State == FreecamState.On && _game.Focused && _calibration != "running") _mapper.MouseMoved(down);
     }
 
     public async ValueTask DisposeAsync()

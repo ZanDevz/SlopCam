@@ -113,8 +113,8 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(o.yaw, 0, accuracy: 0.1); XCTAssertEqual(o.pitch, 0, accuracy: 0.1)
     }
 
-    func testAHeldPhoneLooksLevelWhereverItWasWhenTheFreecamStarted() {
-        for (began, level) in [(90.0, 30.0), (35, 35), (15, 15), (-55, -55)] {
+    func testAnUprightPhoneLooksStraightAheadWhereverItWasWhenTheFreecamStarted() {
+        for began in [90.0, 68, 50, 30, 0, -55] {
             let m = engine()
             var clock = 1.0
             func hold(_ back: Double, _ speed: Double = 0) {
@@ -123,8 +123,10 @@ final class CoreTests: XCTestCase {
             }
             for _ in 0..<100 { hold(began) }
             m.reset()
-            let n = Int(abs(began - level) / 0.6)
-            for i in 0..<n { hold(began + (level - began) * Double(i + 1) / Double(n), 120 * .pi / 180) }
+            for _ in 0..<100 { hold(began) }
+            settle(m, 3)
+            let n = Int(abs(began) / 0.6)
+            for i in 0..<n { hold(began * (1 - Double(i + 1) / Double(n)), (began > 0 ? 120 : -120) * .pi / 180) }
             XCTAssertEqual(settle(m, 3).pitch, 10, accuracy: 1) // counted from the 10 degrees down of the start
         }
     }
@@ -196,7 +198,7 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(after.yaw, 120, accuracy: 0.1); XCTAssertEqual(after.pitch, 15, accuracy: 0.1)
         turn(m, (0, -1, 0), up: (0, 1, 0))
         let end = settle(m, 1)
-        XCTAssertEqual(end.yaw, 210, accuracy: 0.5); XCTAssertEqual(end.pitch, 15, accuracy: 0.5)
+        XCTAssertEqual(end.yaw, 210, accuracy: 0.5); XCTAssertLessThan(end.pitch, 6) // and finds back to its own height
     }
 
     func testAFingerFindsThePointItTouches() {

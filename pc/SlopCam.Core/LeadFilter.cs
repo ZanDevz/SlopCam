@@ -16,6 +16,12 @@ public sealed class LeadFilter
 
     public void Add(double counts) => _goal += counts;
 
+    /// <summary>Goes out as it is with the next step, without running ahead and coming back.</summary>
+    public void AddDirectly(double counts) { _goal += counts; _target += counts; _at += counts; }
+
+    /// <summary>What was asked for and not sent yet. Less than nothing while the mouse is ahead and will come back.</summary>
+    public double Coming => _goal - _sent;
+
     /// <summary>True once every count has been delivered and nothing is on its way back.</summary>
     public bool Settled => Math.Abs(_goal - _at) < 0.3 && Math.Abs(_speed) < 1 && _sent == (long)Math.Round(_goal);
 

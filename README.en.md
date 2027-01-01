@@ -11,13 +11,14 @@
 *The Android app. The picture inside comes from this project's own sample game. See also the [square](docs/images/square.png) and [horizontal](docs/images/horizontal.png) shapes and [photo mode](docs/images/photo.png).*
 
 - Real apps on the PC and the phone, no browser and no HTTPS
-- Use the gyro, or drag with a finger on phones without one
+- Use the gyro, or drag with a finger on phones without one. An upright phone looks straight ahead, like a real camera. Rather hold it leaned back? Tap **Center** and that becomes straight ahead
+- When freecam comes on, the camera looks at the ground for about a second and rises again. That is on purpose: the game does not tell where its camera looks, so SlopCam finds out first. Wait until it is done
 - The controls unlock only once freecam is on, so your cursor and player never move by themselves
 - **Steer**: slide the control at the bottom left and the camera turns smoothly, without turning your body. While walking, the path curves
 - **Follow an object**: tap the follow button, then a car or player in the picture. The camera keeps it in the middle, and looks for it again when something covers it for a moment
 - **Slow walk**: only walking slows down; turning stays as quick as ever
 - **Follow tilt**: lean the phone and the picture leans on the phone, in videos and in photos. The Roblox window on the PC stays level, because most games' freecam has no key for it. **Level** brings it back to exactly 0°. The shakes (hand, walking, car, impact) work the same way
-- **Zooming with the PC mouse** shows on the phone too. For that the PC program reads the mouse wheel while a phone is connected: only the wheel, never the keyboard, and nothing is kept
+- **Zooming with the PC mouse** shows on the phone too. For that the PC program reads the mouse wheel while a phone is connected, and its movement up and down, so that a bump against the mouse does not leave the camera askew. It never reads mouse buttons or the keyboard, and nothing is kept
 - Video shape: vertical, horizontal, square, or Auto, which follows the Roblox window on the PC
 - The app is upright, with a **Video** mode (gallery, joystick, record) and a **Photo** mode (shutter in the middle)
 - Smooth zoom from .5× to 5×: tap a lens, slide the zoom wheel or pinch

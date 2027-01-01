@@ -19,6 +19,7 @@ final class MotionEngine: @unchecked Sendable {
     // the horizon. Pitch may go past straight up: the phone did, and the camera waits there until it comes back.
     private var yaw = 0.0, pitch = MotionEngine.startPitch
     private var anchor: Double? // what the pitch is when the phone stands exactly upright
+    private var landed = false // something was followed just now: do not swing away from it at once
     private var smoothYaw = TwoPole(), smoothPitch = TwoPole(a: MotionEngine.startSeen, b: MotionEngine.startSeen)
     private var easeTau = MotionEngine.quick
     // Pans that play out over time: the return to centre and the test turn.
@@ -38,8 +39,11 @@ final class MotionEngine: @unchecked Sendable {
     private var nodSeen: Double? // how far the phone is tipped, in radians, by the gyro
     private var nodNow = 0.0 // the same by gravity
     private static let maxPitch = 87.0
-    private static let startPitch = -10.0 // the game does not say how the camera looks at first; this is usual
-    private static let neutral = 30.0
+    /// Up and down goes at most this much quicker than the phone, however quick the gyro is set: then the camera looks at the
+    /// ground when the phone does, and answers all the way there. At 2.5x it had arrived half way, and coming back up did
+    /// nothing at first. Turning has no such end, so there the whole speed counts.
+    private static let mostNod = 1.3
+    private static let startPitch = -10.0 // what the PC takes for 0; it sees to it that the game's camera is there
     private static let quick = 0.16, slowly = 0.35, hitSize = 0.055
     private static let startSeen = seen(startPitch)
     // The tilt buttons: they add to the phone's own tilt.
@@ -69,14 +73,16 @@ final class MotionEngine: @unchecked Sendable {
     /// Angular velocity in rad/s and the direction of "up", both in the phone's own axes.
     /// Works the same upright, leaned back and lying flat in the lap, where "which way does the back camera look" has no answer
     /// and jumps by half a turn. Turning about the true vertical is always yaw, tipping the phone's top is always pitch.
-    /// Pitch is absolute, like on a real camera: the same way of holding the phone always looks at the same height.
+    /// Pitch is absolute, like on a real camera: the same way of holding the phone always looks at the same height,
+    /// and an upright one looks straight ahead.
     /// Rolling it like a steering wheel tilts the camera while the phone stands, and turns the camera when it lies flat.
     func onGyro(_ w: (x: Double, y: Double, z: Double), up g: (x: Double, y: Double, z: Double), at seconds: Double) {
         locked {
             let dt = seconds - lastGyro
             lastGyro = seconds
             guard pose(g) else { return }
-            guard gyroOn, !following else { nodSeen = nil; anchor = nil; return }
+            if following { nodSeen = nil; return }
+            guard gyroOn else { nodSeen = nil; anchor = nil; return }
             guard dt > 0, dt <= 0.1 else { nodSeen = nil; return }
             let tx = w.x * holdCos + w.y * holdSin, ty = w.y * holdCos - w.x * holdSin, tz = w.z
             let ux = held.x, uy = held.y, uz = held.z
@@ -95,8 +101,12 @@ final class MotionEngine: @unchecked Sendable {
             // Gravity knows how far the phone is tipped, the gyro only guesses. Correct while it moves, where nobody sees it.
             let known = nodSeen
             var nod = known ?? nodNow
-            if known == nil, let anchor { jump(to: anchor + nod * 180 / .pi * tuning.gyroGain, Self.slowly) }
-            let zero = anchor ?? pitch - nod * 180 / .pi * tuning.gyroGain
+            let nodGain = min(tuning.gyroGain, Self.mostNod)
+            if known == nil {
+                if let anchor, !landed { jump(to: anchor + nod * 180 / .pi * nodGain, Self.slowly) }
+                landed = false
+            }
+            let zero = anchor ?? pitch - nod * 180 / .pi * nodGain
             nod += pitchRate * dt
             let wrong = (nodNow - nod).remainder(dividingBy: 2 * .pi)
             let speed = (tx * tx + ty * ty + tz * tz).squareRoot()
@@ -105,25 +115,26 @@ final class MotionEngine: @unchecked Sendable {
             if abs(nod) > .pi { // somebody turned the phone all the way over
                 let turn = nod > 0 ? 2 * Double.pi : -2 * Double.pi
                 nod -= turn
-                jump(to: pitch - turn * 180 / .pi * tuning.gyroGain, Self.slowly)
+                jump(to: pitch - turn * 180 / .pi * nodGain, Self.slowly)
             }
             nodSeen = nod
             turnSpeed += (hypot(yawRate, pitchRate) * 180 / .pi - turnSpeed) * (1 - exp(-dt / 0.03))
             // Close up, the same movement of the hand covers far more of the picture.
-            let closer = pow(2, zoomNow + zoomShift), scale = 180 / .pi * tuning.gyroGain / max(1, closer).squareRoot()
-            yaw += yawRate * dt * scale
-            pitch += (pitchRate * dt + fix) * scale
-            // What a zoomed-in stretch left over goes away again while the phone moves.
-            if closer < 1.2 { pitch += (zero + nod * 180 / .pi * tuning.gyroGain - pitch) * (1 - exp(-dt * min(speed, 1))) }
+            let closer = pow(2, zoomNow + zoomShift), scale = 180 / .pi / max(1, closer).squareRoot()
+            yaw += yawRate * dt * scale * tuning.gyroGain
+            pitch += (pitchRate * dt + fix) * scale * nodGain
+            // What a zoomed-in stretch, a finger or following something left over goes away again while the phone moves.
+            if closer < 1.2 { pitch += (zero + nod * 180 / .pi * nodGain - pitch) * (1 - exp(-dt * min(speed, 1))) }
             anchor = zero
         }
     }
 
     private func along(_ ux: Double, _ uy: Double) -> Double { upright > 0 ? (uy * uy + upright * ux * ux).squareRoot() : uy }
 
-    /// How far leaned back counts as looking straight ahead: the way the phone is held when the freecam starts. A phone that
-    /// lies on the table then will be picked up, so for that one it is how most people hold it.
-    private func straight(_ back: Double) -> Double { back <= Self.neutral + 10 ? back : max(Self.neutral, 2 * Self.neutral + 20 - back) }
+    /// From now on an upright phone looks straight ahead, whatever was before; the camera swings there. Whoever holds it another
+    /// way, in bed perhaps, taps "center".
+    func straightAhead() { locked { lookStraight() } }
+    private func lookStraight() { anchor = 0; nodSeen = nil; landed = false }
 
     /// The camera slows down softly on the way to straight up or down and gets there when the phone does. With a hard end it
     /// would stick to the roof while the phone still has a third of its way to go.
@@ -139,7 +150,7 @@ final class MotionEngine: @unchecked Sendable {
 
     /// A finger moves the pitch: straight up and straight down are the end.
     private func push(pitch by: Double) {
-        if by != 0 { pitch = Self.raw(Self.seen(pitch) + by); anchor = nil }
+        if by != 0 { pitch = Self.raw(Self.seen(pitch) + by) }
     }
 
     /// The direction of "up" tells how far the phone leans to one side. Works without a gyro.
@@ -186,10 +197,7 @@ final class MotionEngine: @unchecked Sendable {
             smoothYaw = TwoPole(); smoothPitch = TwoPole(a: Self.startSeen, b: Self.startSeen)
             glideYaw = 0; glidePitch = 0; easeYaw = 0; easePitch = 0
             zoomTarget = 0; zoomNow = 0; zoomSpeed = 0
-            guard gyroOn, holdKnown else { anchor = nil; return }
-            let zero = straight(-nodNow * 180 / .pi) * tuning.gyroGain
-            anchor = zero; nodSeen = nodNow
-            jump(to: zero + nodNow * 180 / .pi * tuning.gyroGain, Self.slowly)
+            lookStraight()
         }
     }
 
@@ -229,7 +237,8 @@ final class MotionEngine: @unchecked Sendable {
 
     var isFollowing: Bool { locked { following } }
 
-    /// The PC let go of it. The camera now looks here, counted like the output; the way the phone is held now goes with that.
+    /// The PC let go of it. The camera now looks here, counted like the output. It goes back to where the phone points while
+    /// the phone moves.
     func land(yaw then: Float, pitch pitchThen: Float) {
         locked {
             guard following else { return }
@@ -238,7 +247,7 @@ final class MotionEngine: @unchecked Sendable {
             pitch = Self.raw(Double(pitchThen) + Self.startSeen)
             let now = Self.seen(pitch)
             smoothPitch = TwoPole(a: now, b: now); easePitch = 0
-            steerSpeed = 0; steerGoal = 0; anchor = nil
+            steerSpeed = 0; steerGoal = 0; landed = true
             landings &+= 1
         }
     }
@@ -253,12 +262,12 @@ final class MotionEngine: @unchecked Sendable {
         locked { dragging = false; if following { return }; glideYaw = min(max(yawSpeed, -220), 220); glidePitch = min(max(pitchSpeed, -220), 220) }
     }
 
-    /// Pans back to where the camera looked at the start. The way the phone is held now counts as looking there.
+    /// Looks straight ahead, and the way it did at the start. The way the phone is held now counts as upright.
     func center() {
         locked {
             if following { return }
             easeYaw += yaw; smoothYaw.shift(-yaw); yaw = 0
-            jump(to: Self.startPitch, Self.quick); anchor = nil
+            jump(to: 0, Self.quick); anchor = nil
             glideYaw = 0; glidePitch = 0
         }
     }

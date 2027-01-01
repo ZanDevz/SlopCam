@@ -140,7 +140,10 @@ public class FollowTests(ITestOutputHelper output)
         var map = new InputMapper(mouse) { Tuning = new(LagSeconds: lag) };
         var phone = new ControlState { Epoch = 1, Flags = ControlFlags.HoldRight };
         map.Apply(phone);
+        Assert.False(map.Follow(), "the camera is still on its way to the ground");
+        for (int i = 0; i < 400; i++) map.Glide(0.008);
         Assert.True(map.Follow());
+        mouse.X = 0;
         double yaw = 0, speed = 0, nextPicture = 0;
         var made = new Queue<(double At, double Beside)>();
         var random = new Random(4);
@@ -215,8 +218,9 @@ public class FollowTests(ITestOutputHelper output)
         Assert.False(map.Follow()); // nobody there yet
         var phone = new ControlState { Epoch = 1, Flags = ControlFlags.Aim | ControlFlags.HoldRight, Yaw = 40, Pitch = 5 };
         void Run(int n) { for (int i = 0; i < n; i++) map.Glide(0.008); }
-        map.Apply(phone);
-        map.Follow();
+        map.Apply(phone); Run(600);
+        Assert.True(map.Follow());
+        (mouse.X, mouse.Y) = (0, 0);
         map.Apply(phone with { Yaw = 70 }); Run(200);
         Assert.Equal((0, 0), (mouse.X, mouse.Y));
         for (int i = 0; i < 300; i++) { map.Seen((mouse.X < 26 ? 1 : 0) * 0.1, 0, 0.04); Run(1); }

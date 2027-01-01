@@ -32,7 +32,12 @@ public sealed class InputMapper(IInputSink sink)
     public const double PitchRatio = 4.0 / 3.0;
     public Tuning Tuning { get; set; } = new();
     /// <summary>How many pictures a second the game draws. The freecam turns and zooms less for the same input when there are more.</summary>
-    public double Fps { get; set; } = Tuning.UsualFps;
+    public double Fps
+    {
+        get => _fps;
+        set { if (value != _fps) _pitch.Remeasured(Tuning.EffortAt(_fps) / Tuning.EffortAt(value)); _fps = value; }
+    }
+    double _fps = Tuning.UsualFps;
 
     readonly HashSet<Key> _down = [];
     readonly SigmaDelta _x = new(), _y = new(), _z = new();
@@ -41,6 +46,11 @@ public sealed class InputMapper(IInputSink sink)
     LeadFilter _turn = new(), _tilt = new();
     double _turned, _pace; // degrees since the last Glide, and smoothed degrees per second
     FollowControl? _follow;
+    double? _left; // how far up it looked when it stopped following, until the phone goes on from there
+    readonly PitchKeeper _pitch = new();
+    const double UsualTilt = -10; // the phone counts from how a freecam usually looks at first; see MotionEngine
+    /// <summary>Whether it is known where the game's camera looks. Until then it is on its way to the ground and back.</summary>
+    public bool KnowsPitch => _pitch.Known;
     double _zoomShift; // doublings that somebody added with the PC's own mouse wheel
     double _zoomed; // how far the wheel has taken the freecam, as Tuning.Effort
 
@@ -59,12 +69,20 @@ public sealed class InputMapper(IInputSink sink)
         _zoomShift += Tuning.ZoomOf(_zoomed) - before;
     }
 
+    /// <summary>
+    /// Somebody moved the PC's own mouse. The game turns along while SlopCam holds the right button. North means nothing, but
+    /// an upright phone must look level again.
+    /// </summary>
+    public void MouseMoved(int dy) { if (_rightDown && _pitch.Known) _pitch.ByHand(-dy / CountsPerDegree / PitchRatio); }
+
     public void Apply(in ControlState next)
     {
         if (!_hasBaseline || next.Epoch != _now.Epoch)
         {
             _now = next;
             _hasBaseline = true;
+            _pitch.Swing();
+            _left = null;
             // The next packet scrolls to where the phone is, also when it zoomed while the connection was gone.
             if (WantsRight(next)) SetRight(true);
             return;
@@ -74,13 +92,10 @@ public sealed class InputMapper(IInputSink sink)
         _now = next;
         if (WantsRight(next)) SetRight(true); // before the motion, or the game ignores it
 
-        float yaw = next.Yaw - last.Yaw, pitch = next.Pitch - last.Pitch;
-        if (_follow is null && Math.Abs(yaw) <= MaxStepDegrees && Math.Abs(pitch) <= MaxStepDegrees)
-        {
-            // Positive yaw looks right, positive pitch looks up; screen y grows downwards.
-            // The freecam turns less when zoomed in; the phone's angle stays the camera's angle.
-            Turn(yaw, pitch);
-        }
+        // Positive yaw looks right. Only the change counts: which way is north means nothing. How far up the phone looks does
+        // mean something, so Glide sees to that.
+        float yaw = next.Yaw - last.Yaw;
+        if (_follow is null && Math.Abs(yaw) <= MaxStepDegrees) TurnBy(yaw);
 
         double perUnit = Tuning.FovPerNotch / 120 / Tuning.EffortAt(Fps);
         int wheel = (int)Math.Clamp(Math.Round((Tuning.Effort(Tuning.FovAt(Zoom(next))) - _zoomed) / perUnit), -MaxWheelPerPacket, MaxWheelPerPacket);
@@ -91,17 +106,17 @@ public sealed class InputMapper(IInputSink sink)
     /// <summary>The field of view the game should have now, in degrees from top to bottom.</summary>
     public double Fov => Tuning.FovAt(Zoom(_now));
 
-    void Turn(double yaw, double pitch)
+    // The freecam turns less when zoomed in; the phone's angle stays the camera's angle.
+    void TurnBy(double degrees) { _turned += Math.Abs(degrees); _turn.Add(degrees * CountsPerDegree); }
+    void TipBy(double degrees)
     {
-        double counts = CountsPerDegree;
-        _turned += Math.Abs(yaw) + Math.Abs(pitch);
-        _turn.Add(yaw * counts);
-        _tilt.Add(-pitch * counts * PitchRatio);
+        _turned += Math.Abs(degrees);
+        double counts = -degrees * CountsPerDegree * PitchRatio; // screen y grows downwards
+        if (_pitch.Pushing) _tilt.AddDirectly(counts); else _tilt.Add(counts);
     }
 
     // Following something in the picture. Meanwhile the phone moves and zooms the camera, but does not turn it.
 
-    const double UsualTilt = -10; // the phone counts from how the freecam usually looks at first; see MotionEngine
     public bool Following => _follow != null;
     /// <summary>Where the camera looks, counted like the phone's yaw and pitch. The phone goes on from here afterwards.</summary>
     public (double Yaw, double Pitch) Looks { get; private set; }
@@ -109,7 +124,7 @@ public sealed class InputMapper(IInputSink sink)
     /// <returns>False if nobody is steering at the moment.</returns>
     public bool Follow()
     {
-        if (!_hasBaseline) return false;
+        if (!_hasBaseline || !_pitch.Known) return false;
         _follow ??= new(_now.Yaw, _now.Pitch, Tuning.LagSeconds);
         Looks = (_follow.Yaw, _follow.Pitch);
         return true;
@@ -120,7 +135,7 @@ public sealed class InputMapper(IInputSink sink)
 
     public void Unfollow()
     {
-        if (_follow is { } f) Looks = (f.Yaw, f.Pitch);
+        if (_follow is { } f) (Looks, _left) = ((f.Yaw, f.Pitch), f.Pitch);
         _follow = null;
     }
 
@@ -131,16 +146,21 @@ public sealed class InputMapper(IInputSink sink)
         if (!_hasBaseline || dt <= 0) return;
         if (_follow is { } f)
         {
-            var (yaw, pitch) = f.Step(dt, -80 - UsualTilt, 84 - UsualTilt);
-            if (yaw != 0 || pitch != 0) Turn(yaw, pitch);
+            var (yaw, _) = f.Step(dt, -78 - UsualTilt, 78 - UsualTilt);
+            if (yaw != 0) TurnBy(yaw);
         }
+        // A game that needs the right button for turning gets it first, or the way down to the ground would be lost.
+        if (!_pitch.Known && _now.Flags.HasFlag(ControlFlags.HoldRight)) SetRight(true);
+        double counts = CountsPerDegree;
+        TipBy(_pitch.Step((_follow?.Pitch ?? _left ?? _now.Pitch) + UsualTilt, -_tilt.Coming / counts / PitchRatio, dt));
         _pace += (_turned / dt - _pace) * (1 - Math.Exp(-dt / 0.04));
         _turned = 0;
         int dx = _turn.Step(dt, Tuning.LagSeconds), dy = _tilt.Step(dt, Tuning.LagSeconds);
         if (dx != 0 || dy != 0) sink.MoveMouse(dx, dy);
-        if (_follow != null) { double counts = CountsPerDegree; _follow.Moved(dx / counts, -dy / counts / PitchRatio, dt); }
+        _pitch.Moved(-dy / counts / PitchRatio, dt, Tuning.LagSeconds);
+        _follow?.Moved(dx / counts, -dy / counts / PitchRatio, dt);
         // Letting go any earlier would cut off the last bit of the movement.
-        if (_rightDown && !WantsRight(_now) && _turn.Settled && _tilt.Settled) SetRight(false);
+        if (_rightDown && !WantsRight(_now) && !_pitch.Swinging && _turn.Settled && _tilt.Settled) SetRight(false);
     }
 
     public void Tick()
@@ -163,7 +183,9 @@ public sealed class InputMapper(IInputSink sink)
     }
 
     /// <summary>The freecam was just switched on, at the normal field of view.</summary>
-    public void FreshFreecam() { ReleaseAll(); _zoomed = _zoomShift = 0; }
+    public void FreshFreecam() { ReleaseAll(); _zoomed = _zoomShift = 0; ForgetPitch(); }
+    /// <summary>Look at the ground once more before the phone goes on, because nobody knows any longer where the camera looks.</summary>
+    public void ForgetPitch() => _pitch.Forget();
 
     bool WantsRight(in ControlState s) =>
         (_follow != null || s.Flags.HasFlag(ControlFlags.Aim)) && s.Flags.HasFlag(ControlFlags.HoldRight);

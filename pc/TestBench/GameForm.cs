@@ -40,6 +40,8 @@ public sealed class GameForm : Form
     public void DrawEvery(int ms) => Volatile.Write(ref _every, ms);
     /// <summary>Turns through the same slow spring as the real freecam. Off, the view turns at once, which is easier to measure.</summary>
     public bool Springy;
+    /// <summary>How far up the player looks when the freecam comes on.</summary>
+    public double StartsAt = -8;
     double _yawGoal, _pitchGoal = -8, _yawSpeed, _pitchSpeed;
     /// <summary>A car that drives around between the blocks, for something to follow. Null: no car.</summary>
     public Func<double, (double X, double Z)>? Drive;
@@ -120,6 +122,7 @@ public sealed class GameForm : Form
         {
             FreecamToggles++;
             if (FreecamAllowed) FreecamOn = !FreecamOn;
+            if (FreecamOn) (_pitch, _pitchGoal, _pitchSpeed) = (StartsAt, StartsAt, 0);
             _rollGoal = Roll = _rollSpeed = 0;
         }
         else if (e.KeyCode is Keys.Z or Keys.C && _clock.Elapsed.TotalMilliseconds is var now && now != _lastRollPress && !_rollKeys.Contains(e.KeyCode))
@@ -158,7 +161,7 @@ public sealed class GameForm : Form
         if (Springy)
         {
             _yawGoal += _turnX / 2.67 * share;
-            _pitchGoal = Math.Clamp(_pitchGoal - _turnY / 2.67 * 0.75 * share, -89, 89);
+            _pitchGoal -= _turnY / 2.67 * 0.75 * share;
             for (double left = dt / 1000; left > 0; left -= 0.002)
             {
                 const double w = 2 * Math.PI;
@@ -166,11 +169,13 @@ public sealed class GameForm : Form
                 _yawSpeed += (w * w * (_yawGoal - _yaw) - 2 * w * _yawSpeed) * h; _yaw += _yawSpeed * h;
                 _pitchSpeed += (w * w * (_pitchGoal - _pitch) - 2 * w * _pitchSpeed) * h; _pitch += _pitchSpeed * h;
             }
+            double over = _pitch - Math.Clamp(_pitch, -90, 90); // it stops there, and what the spring still had to give is lost
+            _pitch -= over; _pitchGoal -= over;
         }
         else
         {
             _yaw = _yawGoal = _yaw + _turnX / 2.67 * share;
-            _pitch = _pitchGoal = Math.Clamp(_pitch - _turnY / 2.67 * 0.75 * share, -89, 89);
+            _pitch = _pitchGoal = Math.Clamp(_pitch - _turnY / 2.67 * 0.75 * share, -90, 90);
             _yawSpeed = _pitchSpeed = 0;
         }
         _fov = Math.Clamp(_fov - _wheel * 2.5 * share, 1, 120);

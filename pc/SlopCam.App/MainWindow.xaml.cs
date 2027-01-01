@@ -175,7 +175,7 @@ public partial class MainWindow : Window
         int dark = 1;
         DwmSetWindowAttribute(window, 20, ref dark, 4);
         RegisterHotKey(window, 1, 0x0002, 0x77); // Ctrl+F8
-        _wheel = new PcWheel(window, _server.WheelTurned);
+        _wheel = new PcWheel(window, _server.WheelTurned, _server.MouseMoved);
         HwndSource.FromHwnd(window)!.AddHook((nint _, int msg, nint _, nint data, ref bool handled) =>
         {
             if (msg == PcWheel.Message) _wheel.Read(data);

@@ -270,7 +270,7 @@ final class CamModel: ObservableObject {
     }
 
     func toggleGyro() { if hasGyro { setGyro(!gyroOn) } else { show(.noGyro, seconds: 4) } }
-    private func setGyro(_ on: Bool) { gyroOn = on; motion.set(gyroOn: on) }
+    private func setGyro(_ on: Bool) { gyroOn = on; motion.set(gyroOn: on); if on { motion.straightAhead() } }
     func toggleTilt() { if hasTilt { settings.followRoll.toggle() } else { show(.noTilt, seconds: 4) } }
     func straighten() { if !blocked() { motion.level() } }
     func enterFreecam() { client?.freecam(.enter) }

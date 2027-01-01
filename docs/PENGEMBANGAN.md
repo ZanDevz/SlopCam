@@ -23,6 +23,7 @@ Pasang PC dan HP bersamaan kalau cara bicaranya berubah (lihat `docs/PROTOCOL.md
 | Penghubung antara tombol, sensor, dan PC | `CamViewModel.kt` |
 | Jendela program PC | `pc/SlopCam.App/MainWindow.xaml` |
 | Tombol dan mouse yang dikirim ke Roblox | `pc/SlopCam.Core/InputMapper.cs` |
+| Mengetahui kamera game sedang melihat seberapa tinggi | `pc/SlopCam.Core/PitchKeeper.cs` |
 | Mengenali benda yang dilacak | `pc/SlopCam.Core/ObjectTracker.cs` |
 | Cara kamera mengejar benda itu | `pc/SlopCam.Core/FollowControl.cs`, dihubungkan oleh `ObjectFollower.cs` |
 | Gambar langsung ke HP | `pc/SlopCam.Core/VideoPipeline.cs` |
