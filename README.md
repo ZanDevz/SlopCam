@@ -37,7 +37,7 @@ Begitu freecam menyala, kamera menoleh ke samping lalu kembali, sekitar satu det
 | --- | --- |
 | Program PC | Dites di satu PC Windows 11 |
 | Aplikasi Android 10+ | Kode sambungan dan geraknya sudah mengendalikan freecam asli Roblox di Roblox Studio: 55 fps, dan kamera mengikuti gerakan. Jedanya sekarang sekitar 0,17 detik menurut simulasi, supaya gerakannya halus saat fps game naik-turun. Paling pas dengan Maximum Frame Rate 60 di pengaturan Roblox. Di satu HP fisik (Android 16, WiFi 2,4 GHz), gambarnya sekitar 52 fps tanpa crash. **Foto belum dipastikan sampai ke galeri HP fisik.** |
-| Aplikasi iPhone (iOS 16+) | Kodenya lengkap, tetapi **belum pernah dibangun atau dijalankan**, karena butuh Mac. Lihat di bawah. |
+| Aplikasi iPhone (iOS 16+) | Dibangun oleh GitHub, dan tesnya lulus di simulator. **Belum pernah dicoba di iPhone sungguhan.** Cara memasangnya ada di halaman [Releases](https://github.com/ZanDevz/SlopCam/releases). |
 
 AR Walk, Center, dan arah kamera sudah dites dengan freecam terbaru Roblox di Roblox Studio, dengan gerakan HP tiruan. Dalam simulasi, kamera turun dan naik sejauh HP dengan selisih beberapa sentimeter. Di freecam yang Shift-nya tidak memperlambat, langkah terkecilnya sekitar 30 cm pada 60 fps, jadi jinjit kecil bisa tidak terlihat. Fitur mengikuti benda (Track) disimpan dulu; lihat [docs/ARSIP-TRACK.md](docs/ARSIP-TRACK.md).
 
@@ -114,7 +114,7 @@ dotnet publish pc/SlopCam.App -c Release -r win-x64 --self-contained -p:PublishS
 
 **Aplikasi Android** (Android Studio, atau JDK 17 dan Android SDK saja): buka folder `android`, lalu pilih Build > Generate App Bundles or APKs, atau jalankan `./gradlew :app:assembleRelease`. Tanpa kunci sendiri, APK ditandatangani dengan kunci debug komputermu. Untuk memakai kunci sendiri, tulis `slopcam.key=C\:/lokasi/kunci.properties` di `android/local.properties`; berkas itu berisi `storeFile`, `password`, dan `keyAlias`.
 
-**Aplikasi iPhone** hanya bisa dibangun di macOS. Tanpa Mac, GitHub bisa melakukannya: unggah proyek ini ke GitHub, buka tab **Actions**, pilih **iOS**, lalu unduh `SlopCam-iOS-unsigned`. Berkas IPA itu belum ditandatangani, jadi pasang dengan [Sideloadly](https://sideloadly.io) atau [AltStore](https://altstore.io) memakai Apple ID-mu sendiri. Dengan Apple ID gratis, pemasangannya harus diperbarui tiap 7 hari. Di Mac:
+**Aplikasi iPhone** hanya bisa dibangun di macOS. Tanpa Mac, GitHub melakukannya: unduh `SlopCam-unsigned.ipa` dari halaman [Releases](https://github.com/ZanDevz/SlopCam/releases), atau `SlopCam-iOS-unsigned` dari tab **Actions**. Berkas IPA itu belum ditandatangani, jadi pasang dengan [Sideloadly](https://sideloadly.io) atau [AltStore](https://altstore.io) memakai Apple ID-mu sendiri. Dengan Apple ID gratis, pemasangannya harus diperbarui tiap 7 hari. Di Mac:
 
 ```bash
 brew install xcodegen && cd ios && xcodegen && open SlopCam.xcodeproj

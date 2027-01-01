@@ -36,7 +36,7 @@ When freecam comes on, the camera looks at the ground for about a second and ris
 | --- | --- |
 | PC program | Tested on one Windows 11 PC |
 | Android app (10+) | Its connection and motion code has steered Roblox's own freecam in Roblox Studio: 55 fps, with the camera following the movement. By simulation it is now about 0.17 s behind, which keeps it smooth when the game's frame rate varies. It is most exact with Roblox's Maximum Frame Rate set to 60. On one physical phone (Android 16, 2.4 GHz Wi-Fi) the picture ran at about 52 fps without a crash. **Photos have not been confirmed to reach a physical phone's gallery yet.** |
-| iPhone app (iOS 16+) | The code is complete but has **never been built or run**, because that needs a Mac. See below. |
+| iPhone app (iOS 16+) | Built by GitHub, and its tests pass in the simulator. It has **never been tried on a real iPhone**. Get it from [Releases](https://github.com/ZanDevz/SlopCam/releases). |
 
 AR Walk, Center and the camera's direction have been tested with Roblox's newest freecam in Roblox Studio, with a simulated phone. In simulations the camera goes up and down as far as the phone, give or take a few centimetres. In a freecam where Shift does not slow it down, the smallest step is about 30 cm at 60 fps, so a slight tiptoe may not show. Following an object (Track) is put away for now; see [docs/ARSIP-TRACK.md](docs/ARSIP-TRACK.md).
 

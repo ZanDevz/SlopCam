@@ -1,6 +1,6 @@
 # SlopCam
 
-Phone as a camera for Roblox freecam. PC program (C#, WPF), Android app (Kotlin, Compose), iPhone app (Swift, never compiled yet: needs a Mac). The user reads Indonesian; code comments are English.
+Phone as a camera for Roblox freecam. PC program (C#, WPF), Android app (Kotlin, Compose), iPhone app (Swift; only GitHub compiles and tests it, in `.github/workflows/ios.yml`; never tried on a real iPhone). The user reads Indonesian; code comments are English.
 
 - Build, test and release: `tools/slopcam.ps1` (see `docs/PENGEMBANGAN.md`). Wire format: `docs/PROTOCOL.md`; a change to it needs a new protocol version in all three apps and new reference vectors in all three test suites.
 - `MotionEngine.kt` / `.swift`, `Tilt.kt` / `.swift` / `Tilt.cs` and the photo filters in `PhotoLook.kt` / `.swift` / `Look.cs` hold the same maths. Change them together.
