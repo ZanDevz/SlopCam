@@ -3,23 +3,27 @@ import XCTest
 
 final class CoreTests: XCTestCase {
     private let key = Data((0..<16).map { UInt8($0) })
-    private lazy var keys = SessionKeys(pairingKey: key, serverNonce: Data(repeating: 0x11, count: 16), clientNonce: Data(repeating: 0x22, count: 16),
+    private lazy var keys = SessionKeys(id: Data(repeating: 0x66, count: 16), key: key, serverNonce: Data(repeating: 0x11, count: 16), clientNonce: Data(repeating: 0x22, count: 16),
         serverPublic: Data(repeating: 0x33, count: 65), clientPublic: Data(repeating: 0x44, count: 65), shared: Data(repeating: 0x55, count: 32))
     private func hex(_ d: Data) -> String { d.map { String(format: "%02x", $0) }.joined() }
 
     // The expected values come from a separate Node.js implementation; the PC's and Android's tests check the same ones.
     func testProtocolMatchesTheReferenceVectors() throws {
-        XCTAssertEqual(hex(keys.clientProof), "6bfbf97fa5a06a09ad5419a8fa91cae00e4b65dce4a98aaf212147f5d067fc00")
-        XCTAssertEqual(hex(keys.serverProof), "1029a99ddad52efc4d0ae1e1d201c8e723fbe8d89f7c25455a9c94cec035b435")
+        XCTAssertEqual(hex(keys.clientProof), "0a2805ed30cebd8e68adcfca09c06c3aa181b7bc31d2a8b7a39c70d43240fd3d")
+        XCTAssertEqual(hex(keys.serverProof), "4a357a930ca67711455db25c4e1ac00bbf402161246a4989982280790aef91a9")
+        XCTAssertEqual(hex(keys.identity.id), "2a73ae3953b82327ee96bca8997b9a51"); XCTAssertEqual(hex(keys.identity.key), "51c8bd4676c51b067fabbc00796579ba")
+        XCTAssertEqual(Identity(text: keys.identity.text), keys.identity)
+        for bad in ["", "12", String(repeating: "zz", count: 32), String(repeating: "1", count: 63)] { XCTAssertNil(Identity(text: bad)) }
         var sender = UdpCipher(key: keys.udpUp, session: keys.sessionId)
         let state = ControlState(epoch: 3, flags: [.aim, .holdRight], yaw: 12.5, pitch: -7.25, moveX: 0.5, moveY: -1, moveZ: 0, zoom: 3,
-                                 pose: Pose(angle: -20, x: 0.01, y: -0.02, room: 0.03))
+                                 pose: Pose(angle: -20, x: 0.01, y: -0.02, room: 0.03), speed: 0.25)
+        XCTAssertEqual(state.bytes.count, 47)
         for _ in 0..<5 { _ = try sender.seal(1, state.bytes) }
         let packet = try sender.seal(UdpCipher.Kind.control, state.bytes)
-        XCTAssertEqual(hex(packet), "534301068c541200000005ed4c4cc5a4a0c83d3039fca70e0c5da91ab74a1f6f52125ff01e0d4b2181b64214de6e733f1810d473734966d1231aa7d2b49cfe6d36ca030e9744")
+        XCTAssertEqual(hex(packet), "534301bf991575000000059d9d67828679bbedcf9d4a3a84c957f9bf5f67159e22b81e54d8888dd20dbfe856bd0ed5b7a08c982eff74926a03912f56c0b783de0462da8558c16c77c085")
         XCTAssertEqual(sender.open(packet)?.content, state.bytes)
         for i in packet.indices { var bad = packet; bad[i] ^= 0x40; XCTAssertNil(sender.open(bad)) }
-        let mark = Data(stride(from: 0, to: 88, by: 2).map { i in UInt8(Array("534305068c54120000000981951aeea3b88c9f52604815891de86485a2cc04ed7b053f5a96ea0a49176c1bf1")[i...i + 1].map(String.init).joined(), radix: 16)! })
+        let mark = Data(stride(from: 0, to: 88, by: 2).map { i in UInt8(Array("534305bf991575000000096eac89b0237983bf33d1762fcbaab49d5b9e32f88f76a87cb1dea90c6afbbd9109")[i...i + 1].map(String.init).joined(), radix: 16)! })
         let opened = try XCTUnwrap(UdpCipher(key: keys.udpDown, session: keys.sessionId).open(mark))
         XCTAssertEqual(opened.kind, UdpCipher.Kind.track); XCTAssertEqual(opened.seq, 9)
         XCTAssertEqual(Box(packet: opened.content), Box(x: 0.25, y: 0.625, w: 0.1, h: 0.2, searching: true))
@@ -27,7 +31,7 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(Box(packet: Data(count: 17)))
         var records = RecordCipher(key: keys.clientToServer)
         _ = try records.seal(2, Data())
-        XCTAssertEqual(hex(try records.seal(2, Data([0xAA, 0xBB]))), "00000013d410a01e9a740de1fe9c848720934845b66c73")
+        XCTAssertEqual(hex(try records.seal(2, Data([0xAA, 0xBB]))), "000000132f556011e617cd79301a99b0af0baec2b387fc")
         var out = RecordCipher(key: keys.udpDown), back = RecordCipher(key: keys.udpDown)
         XCTAssertEqual(try back.open(Data(try out.seal(7, Data([1, 2])).dropFirst(4))), Data([7, 1, 2]))
     }
@@ -76,10 +80,63 @@ final class CoreTests: XCTestCase {
         func lean(_ degrees: Double) -> Float {
             let m = engine(), a = degrees * .pi / 180
             m.onGravity((-sin(a), cos(a), 0))
-            return settle(m, 1).pose.angle
+            return settle(m, 3).pose.angle
         }
         XCTAssertEqual(lean(1.5), 0, accuracy: 0.4); XCTAssertEqual(lean(20), 20, accuracy: 0.1)
-        XCTAssertEqual(lean(-20), -20, accuracy: 0.1); XCTAssertEqual(lean(90), 0, accuracy: 0.1)
+        XCTAssertEqual(lean(-20), -20, accuracy: 0.1)
+        XCTAssertEqual(lean(60), 60, accuracy: 0.1); XCTAssertEqual(lean(-90), -90, accuracy: 0.1)
+    }
+
+    func testAWholeTurnNeverSpinsBack() {
+        let m = engine()
+        var last: Float = 0
+        for d in Array(0...360) + Array((0...360).reversed()) {
+            let a = Double(d) * .pi / 180
+            for _ in 0..<4 {
+                m.onGravity((-sin(a), cos(a), 0))
+                let now = m.step(1 / 120, forward: 0).pose.angle
+                XCTAssertLessThan(abs(now - last), 3, "at \(d)")
+                last = now
+            }
+            if d == 180 { XCTAssertEqual(last, 180, accuracy: 25) }
+        }
+        XCTAssertEqual(settle(m, 2).pose.angle, 0, accuracy: 1)
+    }
+
+    func testAGameThatTiltsItselfGetsTheAngleAndThePictureStays() {
+        let m = engine(), a = 70 * Double.pi / 180
+        m.set(leansItself: true); m.set(shake: .walk); m.onGravity((-sin(a), cos(a), 0))
+        settle(m, 2)
+        let path = (0..<360).map { _ in m.step(1 / 120, forward: 1) }
+        XCTAssertTrue(path.allSatisfy { abs($0.roll - 70) < 0.2 && abs($0.pose.angle) < 5 })
+        m.set(leansItself: false); m.set(shake: .off)
+        XCTAssertEqual(settle(m, 4).pose.angle, 70, accuracy: 0.2)
+        XCTAssertEqual(m.step(1 / 120, forward: 0).pose.least, Pose.steady, accuracy: 0.001)
+    }
+
+    func testCenterIsStraightAndLevelAtOnce() {
+        let m = engine(gyro: false), a = 24 * Double.pi / 180
+        m.onGravity((-sin(a), cos(a), 0))
+        m.drag(yaw: 370, pitch: 30); m.release(yawSpeed: 0, pitchSpeed: 0); settle(m, 3)
+        m.center()
+        let o = settle(m, 0.5)
+        XCTAssertEqual(o.pose.angle, 0, accuracy: 0.3); XCTAssertEqual(o.yaw, 360, accuracy: 0.1); XCTAssertEqual(o.pitch, 10, accuracy: 0.3)
+    }
+
+    func testALensIsReachedWhateverThePcSaysMeanwhile() {
+        for after in [5, 20, 40] {
+            let m = MotionEngine()
+            m.zoomedOnPc(0.2); m.zoom(to: 3); settle(m, 2)
+            m.zoom(to: 0.5); settle(m, Double(after) / 120)
+            m.zoomedOnPc(0); settle(m, 0.05); m.zoomedOnPc(-0.1); settle(m, 2)
+            XCTAssertEqual(m.zoomFactor, 0.5, accuracy: 0.005)
+        }
+    }
+
+    func testLooksAreTheOnesOfThePc() {
+        XCTAssertEqual(PhotoLook.allCases.map(\.title), ["Original", "Vivid", "Vivid Warm", "Vivid Cool", "Dramatic", "Dramatic Warm", "Dramatic Cool", "Mono", "Silvertone", "Noir"])
+        for (have, want) in zip(PhotoLook.vividWarm.matrix[0], [1.5287, -0.3, -0.0303, -0.0535]) { XCTAssertEqual(have, want, accuracy: 1e-4) }
+        XCTAssertEqual(PhotoLook.original.matrix, [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]])
     }
 
     private typealias Axis = (x: Double, y: Double, z: Double)
@@ -173,26 +230,29 @@ final class CoreTests: XCTestCase {
         }
     }
 
-    func testSteeringIsASmoothBend() {
+    func testTheSecondJoystickTurnsTheCamera() {
         let m = engine(gyro: false)
-        m.set(steer: 1)
+        m.turn(x: 1, y: 0)
         let path = (0..<120).map { _ in m.step(1 / 120, forward: 0) }
-        XCTAssertLessThan((path[1].yaw - path[0].yaw) * 120, 12)
-        XCTAssertEqual((path[119].yaw - path[118].yaw) * 120, 95, accuracy: 2); XCTAssertTrue(path[119].aiming)
-        m.set(steer: 0)
+        XCTAssertLessThan((path[1].yaw - path[0].yaw) * 120, 15)
+        XCTAssertEqual((path[119].yaw - path[118].yaw) * 120, 110, accuracy: 2); XCTAssertTrue(path[119].aiming)
+        m.turn(x: 0, y: 0)
         let end = settle(m, 2).yaw
         XCTAssertEqual(settle(m, 1).yaw, end, accuracy: 0.001)
+        func turned(_ x: Float, _ y: Float) -> MotionEngine.Output { let m = engine(gyro: false); m.turn(x: x, y: y); return settle(m, 0.8) }
+        XCTAssertGreaterThan(turned(0, 1).pitch, 30); XCTAssertLessThan(turned(0, -1).pitch, -30)
+        XCTAssertEqual(turned(0.9, 0.1).pitch, 0, accuracy: 0.01) // nobody pushes exactly sideways
     }
 
     func testWhileThePcFollowsThePhoneDoesNotTurnTheCamera() {
         let m = engine()
         turn(m, (0, -1, 0), up: (0, 1, 0))
         let before = settle(m)
-        m.follow(); m.set(steer: 1); m.drag(yaw: 30, pitch: 10); m.release(yawSpeed: 50, pitchSpeed: 0); m.center()
+        m.follow(); m.turn(x: 1, y: 0); m.drag(yaw: 30, pitch: 10); m.release(yawSpeed: 50, pitchSpeed: 0); m.center()
         turn(m, (0, -1, 0), up: (0, 1, 0))
         let during = settle(m, 1)
         XCTAssertEqual(during.yaw, before.yaw, accuracy: 0.01); XCTAssertEqual(during.pitch, before.pitch, accuracy: 0.01); XCTAssertTrue(during.aiming)
-        m.set(steer: 0); m.land(yaw: 120, pitch: 15)
+        m.turn(x: 0, y: 0); m.land(yaw: 120, pitch: 15)
         let after = m.step(1 / 120, forward: 0)
         XCTAssertEqual(after.landings, during.landings + 1)
         XCTAssertEqual(after.yaw, 120, accuracy: 0.1); XCTAssertEqual(after.pitch, 15, accuracy: 0.1)

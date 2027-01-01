@@ -6,6 +6,7 @@ struct CameraView: View {
     @ObservedObject var model: CamModel
     @State private var tray = false
     @State private var wheel = false
+    @State private var looks = false
     @State private var settingsOpen = false
     private let topBar: CGFloat = 46
 
@@ -27,7 +28,7 @@ struct CameraView: View {
                     if model.settings.grid { Grid() }
                 }
                 .frame(width: height * model.aspect, height: height).padding(.top, top)
-                TouchSurface(onLook: model.look, onPinch: { model.pinch(by: $0) }).frame(width: full.width, height: full.height).allowsHitTesting(model.tracking != .picking)
+                TouchSurface(onLook: model.drag, onPinch: { model.pinch(by: $0) }).frame(width: full.width, height: full.height).allowsHitTesting(model.tracking != .picking)
                 Group {
                     if model.tracking == .picking { ObjectPicker(onPick: model.pick) } else if let mark = model.mark { TrackMark(mark: mark) }
                 }
@@ -50,16 +51,25 @@ struct CameraView: View {
         .sheet(isPresented: $settingsOpen) { SettingsView(model: model).presentationDetents([.medium, .large]) }
     }
 
+    private var choosing: Bool { looks && model.photoMode }
+    private func slide(_ change: () -> Void) { withAnimation(.spring(response: 0.3, dampingFraction: 1), change) }
+
     @ViewBuilder private var flying: some View {
         if tray {
             Tray(model: model).padding(.horizontal, 10).padding(.bottom, 10).transition(.move(edge: .bottom).combined(with: .opacity))
+        } else if choosing {
+            Looks(chosen: $model.look).padding(.vertical, 8).background(Color.black.opacity(0.55)).padding(.bottom, 10).transition(.move(edge: .bottom).combined(with: .opacity))
         } else {
             HStack(alignment: .bottom) {
-                let free = model.tracking.rawValue < Tracking.following.rawValue // otherwise the PC steers
-                Steer(onSteer: model.steer).opacity(model.armed && free ? 1 : 0.4)
+                if model.photoMode {
+                    VStack(spacing: 10) {
+                        LastShot(model: model)
+                        RoundButton(icon: "camera.filters", label: text("filters"), on: model.look != .original) { slide { looks = true } }
+                    }
+                }
                 Spacer()
                 VStack(spacing: 10) {
-                    RoundButton(icon: "viewfinder", label: text(model.tracking == .off ? "track" : "track_stop"), on: model.tracking != .off) { model.toggleTracking() }
+                    RoundButton(icon: "viewfinder", label: text("track"), on: model.tracking != .off) { model.toggleTracking() }
                     Lift(onLift: model.lift)
                 }.opacity(model.armed ? 1 : 0.4)
             }.padding(.horizontal, 12).padding(.bottom, 10).transition(.opacity)
@@ -67,12 +77,10 @@ struct CameraView: View {
         ZStack(alignment: .bottom) {
             if !wheel {
                 HStack {
-                    RoundButton(icon: model.gyroOn ? "gyroscope" : "hand.draw", label: text(model.gyroOn ? "gyro_on" : "gyro_off"), on: model.gyroOn) { model.toggleGyro() }
-                        .opacity(model.hasGyro ? 1 : 0.4)
+                    if choosing { RoundButton(icon: "camera.filters", label: text("filters"), on: true) { slide { looks = false } } }
+                    else { RoundButton(icon: "tortoise", label: text("slow"), on: model.slow) { model.slow.toggle() } }
                     Spacer()
-                    RoundButton(icon: "sparkles", label: text("tools"), on: tray || model.shake != .off || model.dolly || model.slow) {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 1)) { tray.toggle() }
-                    }
+                    RoundButton(icon: "sparkles", label: text("tools"), on: tray || model.shake != .off || model.dolly) { slide { tray.toggle(); looks = false } }
                 }.padding(.horizontal, 12)
             }
             ZoomControl(zoom: model.zoom, open: $wheel) { model.setZoom(to: $0) }
@@ -183,29 +191,39 @@ private struct TopBar: View {
 
     var body: some View {
         let live = model.link == .connected && ![.waitingForGame, .starting, .failed, .noFfmpeg, .unsupported].contains(model.pc)
-        ZStack {
+        HStack {
             HStack(spacing: 6) {
                 Circle().fill(live ? Look.green : model.link == .refused || model.link == .outdated ? Look.red : Look.amber).frame(width: 7, height: 7)
                 Text(live ? "\(model.fps) fps · \(model.ping) ms" : text(model.link == .connected ? "standby" : "offline")).font(.system(size: 12, weight: .medium)).monospacedDigit()
             }
-            .padding(.horizontal, 11).padding(.vertical, 6).background(Look.glass, in: Capsule()).frame(maxWidth: .infinity, alignment: .leading)
-            if !model.photoMode || model.recordingSince != nil {
-                TimelineView(.periodic(from: .now, by: 0.25)) { t in
-                    let s = model.recordingSince.map { max(0, Int(t.date.timeIntervalSince($0))) } ?? 0
-                    Text(String(format: "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)).font(.system(size: 15, weight: .medium)).monospacedDigit()
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(model.recordingSince != nil ? Look.red : Look.glass, in: RoundedRectangle(cornerRadius: 5))
-                }
-            }
+            .padding(.horizontal, 11).padding(.vertical, 6).background(Look.glass, in: Capsule())
+            Spacer(minLength: 4)
+            GyroSwitch(model: model)
+            Spacer(minLength: 4)
             HStack(spacing: 0) {
-            // The outline of the picture; every tap takes the next one.
-            Button { Haptic.tick(); model.nextShape() } label: {
-                Text(["9:16", "16:9", "1:1", "Auto"][VideoShape.allCases.firstIndex(of: model.settings.shape) ?? 0]).font(.system(size: 13, weight: .semibold)).frame(minWidth: 44, minHeight: 44)
-            }.foregroundColor(.white).accessibilityLabel(text("set_shape"))
-            Button(action: onSettings) { Image(systemName: "gearshape").font(.system(size: 20)).frame(width: 44, height: 44) }
-                .foregroundColor(.white).accessibilityLabel(text("settings"))
-            }.frame(maxWidth: .infinity, alignment: .trailing)
+                // The outline of the picture; every tap takes the next one.
+                Button { Haptic.tick(); model.nextShape() } label: {
+                    Text(["9:16", "16:9", "1:1", "Auto"][VideoShape.allCases.firstIndex(of: model.settings.shape) ?? 0]).font(.system(size: 13, weight: .semibold)).frame(minWidth: 44, minHeight: 44)
+                }.foregroundColor(.white).accessibilityLabel(text("set_shape"))
+                Button(action: onSettings) { Image(systemName: "gearshape").font(.system(size: 20)).frame(width: 44, height: 44) }
+                    .foregroundColor(.white).accessibilityLabel(text("settings"))
+            }
         }.padding(.horizontal, 12)
+    }
+}
+
+/// Whether moving the phone turns and tilts the camera.
+private struct GyroSwitch: View {
+    @ObservedObject var model: CamModel
+    var body: some View {
+        Button { Haptic.tick(); model.toggleGyro() } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "gyroscope").font(.system(size: 14, weight: .medium))
+                Text(text(model.gyroOn ? "gyro_on" : "gyro_off")).font(.system(size: 12, weight: .semibold)).fixedSize()
+            }
+            .foregroundColor(model.gyroOn ? .black : .white).padding(.horizontal, 10).padding(.vertical, 7)
+            .background(model.gyroOn ? Look.amber : Look.glass, in: Capsule()).frame(minHeight: 44).contentShape(Rectangle())
+        }.opacity(model.hasGyro ? 1 : 0.4).accessibilityAddTraits(model.gyroOn ? .isSelected : [])
     }
 }
 
@@ -217,7 +235,7 @@ private struct Message: View {
         switch model.note {
         case .saved: "note_saved"
         case .saveFailed: "note_save_failed"
-        case .recordFailed: "note_record_failed"
+        case .freecamOn: model.traits.tilts ? "note_freecam_on" : "note_freecam_on_picture"
         case .noGyro: "note_no_gyro"
         case .noTilt: "note_no_tilt"
         case .heldOddly: "note_held_oddly"
@@ -248,7 +266,7 @@ private struct Message: View {
         case .noFfmpeg: return "msg_no_ffmpeg"
         case .unsupported: return "msg_pc_unsupported"
         case .freecamOff: return "msg_freecam_off"
-        case .freecamChecking: return "msg_freecam_checking"
+        case .freecamChecking: return model.scan.step == "keys" ? "msg_scan_keys" : model.scan.step == "features" ? "msg_scan_features" : "msg_scan_look"
         case .freecamMissing: return "msg_freecam_missing"
         case .inputOff: return "msg_input_off"
         case .notFocused: return "msg_not_focused"
@@ -258,12 +276,21 @@ private struct Message: View {
 
     var body: some View {
         if let key = note ?? problem {
+            let scanning = note == nil && model.link == .connected && model.pc == .freecamChecking && !model.calibrating
             VStack(spacing: 4) {
+                if scanning { Text(text("processing")).font(.system(size: 15, weight: .semibold)).foregroundColor(Look.amber) }
+                if model.note == .freecamOn { Features(traits: model.traits) }
                 Text(text(key, model.pairing?.name ?? "PC")).font(.system(size: 14, weight: .medium)).multilineTextAlignment(.center)
+                if scanning {
+                    ProgressView(value: model.scan.part).tint(Look.amber).frame(width: 220).padding(.top, 10)
+                    if !model.scan.keys.isEmpty { Text(model.scan.keys).font(.system(size: 17, weight: .semibold)).padding(.top, 6) }
+                    quiet("scan_cancel") { model.cancelScan() }
+                }
                 if note == nil, offer {
-                    Button(text("freecam_enter")) { model.enterFreecam() }.font(.system(size: 15, weight: .semibold)).foregroundColor(.black)
+                    Button(text(model.pc == .freecamMissing ? "freecam_again" : "freecam_enter")) { model.enterFreecam() }.font(.system(size: 15, weight: .semibold)).foregroundColor(.black)
                         .padding(.horizontal, 20).padding(.vertical, 11).background(Look.amber, in: Capsule()).padding(.top, 6)
-                    if model.pc == .freecamMissing { Button(text("freecam_trust")) { model.trustFreecam() }.font(.system(size: 14, weight: .medium)).foregroundColor(.white).padding(10) }
+                    quiet("freecam_check") { model.checkFreecam() }
+                    if model.pc == .freecamMissing { quiet("freecam_trust") { model.trustFreecam() } }
                 }
                 if note == nil, model.link != .connected, model.link != .connecting {
                     Button(text("scan_again")) { model.forget() }.font(.system(size: 14, weight: .semibold)).foregroundColor(Look.amber).padding(10)
@@ -273,6 +300,28 @@ private struct Message: View {
             .frame(maxWidth: 340).padding(.horizontal, 24).allowsHitTesting(model.tracking != .picking)
         }
     }
+
+    /// A second choice: only words.
+    private func quiet(_ key: String, _ action: @escaping () -> Void) -> some View {
+        Button(text(key), action: action).font(.system(size: 14, weight: .medium)).foregroundColor(.white).padding(10)
+    }
+}
+
+/// What this game's freecam can do, as the scan found out.
+private struct Features: View {
+    let traits: Traits
+    var body: some View {
+        Text(traits.keys.isEmpty ? "Freecam On" : "Freecam On · \(traits.keys)").font(.system(size: 15, weight: .semibold))
+        HStack(spacing: 6) {
+            chip("tilt", traits.tilts)
+            chip("slow", true)
+            chip("fast", traits.faster)
+        }.padding(.vertical, 6)
+    }
+    private func chip(_ key: String, _ has: Bool) -> some View {
+        Text((has ? "✓ " : "✕ ") + text(key)).font(.system(size: 13, weight: .medium)).foregroundColor(has ? .white : .secondary)
+            .padding(.horizontal, 10).padding(.vertical, 5).background(has ? Look.green.opacity(0.25) : .white.opacity(0.12), in: Capsule())
+    }
 }
 
 private struct Modes: View {
@@ -281,46 +330,102 @@ private struct Modes: View {
         HStack(spacing: 0) {
             ForEach([false, true], id: \.self) { photo in
                 let on = model.photoMode == photo
-                Button(text(photo ? "mode_photo" : "mode_video")) {
+                Button(text(photo ? "mode_photo" : "mode_live")) {
                     Haptic.tick()
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) { model.photoMode = photo }
                 }
                 .font(.system(size: 13, weight: on ? .semibold : .medium)).foregroundColor(on ? Look.amber : .white)
                 .padding(.horizontal, 10).padding(.vertical, 9).accessibilityAddTraits(on ? .isSelected : [])
             }
-        }.disabled(model.recordingSince != nil)
+        }
     }
 }
 
-/// Video: last shot, joystick, record button. Photo: last shot, shutter in the middle, joystick on the right.
+/// One joystick for each thumb: the left one flies, the right one turns the camera. Between them what the mode is about.
 private struct Controls: View {
+    @ObservedObject var model: CamModel
+
+    var body: some View {
+        GeometryReader { g in
+            let size = min(104, (g.size.width - 114) / 2)
+            let dim = model.armed ? 1 : 0.4, turning = model.tracking.rawValue < Tracking.following.rawValue ? dim : 0.4 // otherwise the PC turns it
+            HStack {
+                stick("move", size, model.move).opacity(dim)
+                Spacer(minLength: 0)
+                if model.photoMode { Shutter { model.shutter() }.opacity(dim) }
+                else { Button { Haptic.tick(); model.center() } label: { ToolFace(icon: "scope", key: "center", on: false) }.frame(width: 74).opacity(turning) }
+                Spacer(minLength: 0)
+                stick("look", size, model.turn).opacity(turning)
+            }.padding(.horizontal, 14).frame(height: g.size.height)
+        }.frame(height: 126)
+    }
+
+    private func stick(_ key: String, _ size: CGFloat, _ onMove: @escaping (Float, Float) -> Void) -> some View {
+        VStack(spacing: 3) {
+            Joystick(name: text(key), size: size, onMove: onMove)
+            Text(text(key)).font(.system(size: 11, weight: .medium)).foregroundColor(.white.opacity(0.7))
+        }
+    }
+}
+
+/// The last photo that arrived; a tap opens the library.
+private struct LastShot: View {
     @ObservedObject var model: CamModel
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        GeometryReader { g in
-            let middle = g.size.width / 2, edge = max(g.size.width * 0.155, 54), y = g.size.height / 2
-            Button { if let photos = URL(string: "photos-redirect://") { openURL(photos) } } label: {
-                Group { if let t = model.thumbnail { Image(uiImage: t).resizable().scaledToFill() } else { Color.white.opacity(0.12) } }
-                    .overlay { if let t = model.transfer { ZStack { Color.black.opacity(0.7); Text("\(Int(t * 100))%").font(.system(size: 13, weight: .semibold)).foregroundColor(.white) } } }
-                    .frame(width: 52, height: 52).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-            }
-            .disabled(model.thumbnail == nil).accessibilityLabel(text("last_shot")).position(x: edge, y: y)
-            Joystick(onMove: model.move).opacity(model.armed ? 1 : 0.4).scaleEffect(model.photoMode ? 0.82 : 1).position(x: model.photoMode ? g.size.width - edge : middle, y: y)
-            Shutter(photo: model.photoMode, recording: model.recordingSince != nil) { model.shutter() }.opacity(model.armed || model.recordingSince != nil ? 1 : 0.4)
-                .position(x: model.photoMode ? middle : g.size.width - edge, y: y)
-        }.frame(height: 124)
+        Button { if let photos = URL(string: "photos-redirect://") { openURL(photos) } } label: {
+            Group { if let t = model.thumbnail { Image(uiImage: t).resizable().scaledToFill() } else { Color.white.opacity(0.12) } }
+                .overlay { if let t = model.transfer { ZStack { Color.black.opacity(0.7); Text("\(Int(t * 100))%").font(.system(size: 13, weight: .semibold)).foregroundColor(.white) } } }
+                .frame(width: 52, height: 52).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }.disabled(model.thumbnail == nil).accessibilityLabel(text("last_shot"))
+    }
+}
+
+/// The looks for a photo, side by side on a small scene: an evening on the road.
+private struct Looks: View {
+    @Binding var chosen: PhotoLook
+
+    var body: some View {
+        ScrollViewReader { row in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 8) {
+                    ForEach(PhotoLook.allCases, id: \.self) { look in
+                        let on = look == chosen
+                        Button { Haptic.tick(); chosen = look } label: {
+                            VStack(spacing: 5) {
+                                scene(look).frame(width: 54, height: 54).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(on ? Look.amber : .white.opacity(0.3), lineWidth: on ? 2.5 : 1))
+                                Text(look.title).font(.system(size: 10, weight: .medium)).foregroundColor(on ? Look.amber : .white.opacity(0.85)).multilineTextAlignment(.center)
+                            }.frame(width: 62)
+                        }.accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }.padding(.horizontal, 12)
+            }.onAppear { row.scrollTo(chosen, anchor: .center) }
+        }
+    }
+
+    private func scene(_ look: PhotoLook) -> some View {
+        Canvas { c, size in
+            let w = size.width, h = size.height
+            c.fill(Path(CGRect(origin: .zero, size: size)), with: .color(look.colour(0.44, 0.66, 0.84)))
+            c.fill(Path(ellipseIn: CGRect(x: w * 0.56, y: h * 0.14, width: w * 0.32, height: w * 0.32)), with: .color(look.colour(0.95, 0.71, 0.36)))
+            c.fill(Path(ellipseIn: CGRect(x: -w * 0.3, y: h * 0.45, width: w * 1.1, height: h * 0.6)), with: .color(look.colour(0.31, 0.5, 0.26)))
+            c.fill(Path(CGRect(x: 0, y: h * 0.74, width: w, height: h * 0.26)), with: .color(look.colour(0.36, 0.36, 0.38)))
+            c.fill(Path(roundedRect: CGRect(x: w * 0.22, y: h * 0.58, width: w * 0.52, height: h * 0.2), cornerRadius: w * 0.07), with: .color(look.colour(0.78, 0.25, 0.18)))
+            for x in [CGFloat(0.28), 0.55] { c.fill(Path(ellipseIn: CGRect(x: w * x, y: h * 0.72, width: w * 0.14, height: w * 0.14)), with: .color(look.colour(0.12, 0.12, 0.13))) }
+        }
     }
 }
 
 // MARK: Controls
 
-/// Moves the camera through the scene. The knob stays under the finger and springs back on release.
+/// The knob stays under the finger and springs back on release.
 private struct Joystick: View {
+    let name: String, size: CGFloat
     let onMove: (Float, Float) -> Void
     @State private var knob = CGSize.zero
     @GestureState private var touching = false
-    private let size: CGFloat = 112
 
     var body: some View {
         let reach = size * 0.32
@@ -340,36 +445,7 @@ private struct Joystick: View {
             onMove(0, 0)
             withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { knob = .zero }
         }
-        .accessibilityLabel(text("move"))
-    }
-}
-
-/// A steering wheel laid flat: the further from the middle, the tighter the bend. Springs back to straight ahead.
-private struct Steer: View {
-    let onSteer: (Float) -> Void
-    @State private var knob: CGFloat = 0
-    @GestureState private var touching = false
-    private let width: CGFloat = 164, height: CGFloat = 52
-
-    var body: some View {
-        let reach = (width - height) / 2
-        ZStack {
-            HStack {
-                Image(systemName: "arrow.turn.up.left"); Spacer(); Image(systemName: "arrow.turn.up.right")
-            }.font(.system(size: 16, weight: .medium)).foregroundColor(.white.opacity(0.8)).padding(.horizontal, 14)
-            Circle().fill(.white.opacity(0.92)).frame(width: 40, height: 40).offset(x: knob)
-        }
-        .frame(width: width, height: height).background(Look.glass, in: Capsule()).overlay(Capsule().stroke(.white.opacity(0.22))).contentShape(Capsule())
-        .gesture(DragGesture(minimumDistance: 0).updating($touching) { _, on, _ in on = true }.onChanged { g in
-            knob = min(max(g.location.x - width / 2, -reach), reach)
-            onSteer(Float(knob / reach))
-        })
-        .onChange(of: touching) { on in
-            guard !on else { return }
-            onSteer(0)
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) { knob = 0 }
-        }
-        .accessibilityLabel(text("steer"))
+        .accessibilityLabel(name)
     }
 }
 
@@ -448,9 +524,7 @@ private struct Lift: View {
     }
 }
 
-/// White for photos. For video, red, and it turns into a square while recording.
 private struct Shutter: View {
-    let photo: Bool, recording: Bool
     let onTap: () -> Void
 
     private struct Press: ButtonStyle {
@@ -463,11 +537,10 @@ private struct Shutter: View {
         Button { Haptic.press(); onTap() } label: {
             ZStack {
                 Circle().stroke(.white, lineWidth: 4).frame(width: 70, height: 70)
-                RoundedRectangle(cornerRadius: recording ? 7 : 30, style: .continuous).fill(photo ? .white : Look.red)
-                    .frame(width: recording ? 30 : 60, height: recording ? 30 : 60)
-            }.frame(width: 74, height: 74).contentShape(Circle()).animation(.spring(response: 0.3, dampingFraction: 0.85), value: recording)
+                Circle().fill(.white).frame(width: 60, height: 60)
+            }.frame(width: 74, height: 74).contentShape(Circle())
         }
-        .buttonStyle(Press()).accessibilityLabel(text(photo ? "take_photo" : recording ? "stop" : "record"))
+        .buttonStyle(Press()).accessibilityLabel(text("take_photo"))
     }
 }
 
@@ -476,9 +549,23 @@ private struct RoundButton: View {
     let action: () -> Void
     var body: some View {
         Button { Haptic.tick(); action() } label: {
-            Image(systemName: icon).font(.system(size: 19, weight: .medium)).foregroundColor(on ? .black : .white)
-                .frame(width: 46, height: 46).background(on ? Look.amber : Look.glass, in: Circle())
+            VStack(spacing: 1) {
+                Image(systemName: icon).font(.system(size: 17, weight: .medium)).frame(height: 21)
+                Text(label).font(.system(size: 9.5, weight: .medium)).lineLimit(1)
+            }
+            .foregroundColor(on ? .black : .white).frame(width: 50, height: 50).background(on ? Look.amber : Look.glass, in: Circle())
         }.accessibilityLabel(label).accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+private struct ToolFace: View {
+    let icon: String, key: String, on: Bool
+    var body: some View {
+        VStack(spacing: 5) {
+            Image(systemName: icon).font(.system(size: 18, weight: .medium)).foregroundColor(on ? .black : .white)
+                .frame(width: 46, height: 46).background(on ? Look.amber : .white.opacity(0.14), in: Circle())
+            Text(text(key)).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7).foregroundColor(on ? Look.amber : .white.opacity(0.85))
+        }.frame(maxWidth: .infinity)
     }
 }
 
@@ -499,33 +586,17 @@ private struct Tray: View {
                 }
             }.padding(3).background(.white.opacity(0.1), in: Capsule())
             HStack(spacing: 0) {
-                tap("scope", "center") { model.center() }
+                if model.photoMode { tap("scope", "center") { model.center() } }
                 tap("bolt", "hit") { model.hit() }
                 tap("arrow.left.and.right.square", "dolly", on: model.dolly) { model.dolly.toggle() }
+                tap("level", "stabilizer", on: model.settings.steady) { model.settings.steady.toggle() }
                 tap("grid", "grid", on: model.settings.grid) { model.settings.grid.toggle() }
                 tap("video", "freecam", on: model.armed) { model.toggleFreecam() }
-            }
-            HStack(spacing: 0) {
-                tap("rectangle.portrait.rotate", "follow_tilt", on: model.settings.followRoll && model.hasTilt) { model.toggleTilt() }
-                hold("rotate.left", "roll_left", -1)
-                hold("rotate.right", "roll_right", 1)
-                tap("level", "level") { model.straighten() }
-                tap("tortoise", "slow", on: model.slow) { model.slow.toggle() }
             }
         }.padding(8).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
-    private func face(_ icon: String, _ key: String, _ on: Bool) -> some View {
-        VStack(spacing: 5) {
-            Image(systemName: icon).font(.system(size: 18, weight: .medium)).foregroundColor(on ? .black : .white)
-                .frame(width: 46, height: 46).background(on ? Look.amber : .white.opacity(0.14), in: Circle())
-            Text(text(key)).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7).foregroundColor(on ? Look.amber : .white.opacity(0.85))
-        }.frame(maxWidth: .infinity)
-    }
     private func tap(_ icon: String, _ key: String, on: Bool = false, _ action: @escaping () -> Void) -> some View {
-        Button { Haptic.tick(); action() } label: { face(icon, key, on) }.accessibilityAddTraits(on ? .isSelected : [])
-    }
-    private func hold(_ icon: String, _ key: String, _ direction: Double) -> some View {
-        face(icon, key, false).modifier(Hold(label: text(key)) { model.tilt($0 ? direction : 0) })
+        Button { Haptic.tick(); action() } label: { ToolFace(icon: icon, key: key, on: on) }.accessibilityAddTraits(on ? .isSelected : [])
     }
 }

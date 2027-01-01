@@ -1,17 +1,20 @@
 import UIKit
 
-/// How the picture sits in the camera right now: leaned over and shaken. Most games' freecam has no key for leaning, and all of
-/// them smooth a shake away, so both are done to the picture: here at once, and on the PC in recordings and photos.
+/// How the picture sits in the camera right now: leaned over and shaken. Every freecam smooths a shake away,
+/// and some have no key for leaning, so that is done to the picture: here at once, and on the PC in photos.
 ///
 /// The angle is how far the camera leans, clockwise, in degrees. x and y move the view right and down, in heights of the shown
-/// picture, by at most the room; the picture is enlarged by as much, so that no edge ever shows. The same as Tilt.kt on Android.
+/// picture, by at most the room; the picture is enlarged by as much, so that no edge ever shows.
+/// Least is how much it is always enlarged, so that leaning does not make it grow and shrink. The same as Tilt.kt on Android.
 struct Pose: Equatable {
-    var angle: Float = 0, x: Float = 0, y: Float = 0, room: Float = 0
+    var angle: Float = 0, x: Float = 0, y: Float = 0, room: Float = 0, least: Float = 1
+    /// Enlarged by this much, an upright picture stays filled at every angle. The PC zooms the freecam out by as much.
+    static let steady: Float = 1.2
 
     /// How much a picture has to be enlarged to stay filled, given all that was filmed. The PC uses the same formula.
     func enlarge(shown: CGSize, all: CGSize) -> CGFloat {
         let a = CGFloat(angle) * .pi / 180, c = abs(cos(a)), s = abs(sin(a)), edge = 2 * CGFloat(min(max(room, 0), 0.2)) * shown.height
-        return max(1, (shown.width * c + shown.height * s) / (all.width - edge), (shown.height * c + shown.width * s) / (all.height - edge))
+        return max(1, CGFloat(least), (shown.width * c + shown.height * s) / (all.width - edge), (shown.height * c + shown.width * s) / (all.height - edge))
     }
 
     /// Width and height of all that is filmed, in heights of the shown picture, given both shapes (width by height).

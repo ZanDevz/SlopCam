@@ -8,6 +8,8 @@ final class CamClient: @unchecked Sendable {
     /// Called on background queues.
     struct Events {
         var link: @Sendable (Link) -> Void
+        /// The PC knows this phone from now on. Keep it: the code works only once.
+        var paired: @Sendable (Identity) -> Void
         var frame: @Sendable (VideoFrame) -> Void
         var status: @Sendable (Data) -> Void
         var ping: @Sendable (Int) -> Void
@@ -17,13 +19,17 @@ final class CamClient: @unchecked Sendable {
         var track: @Sendable (Box) -> Void
     }
     private enum Failure: Error { case unreachable, badRecord }
-    enum Freecam: UInt8 { case leave = 0, enter, trust }
+    enum Freecam: UInt8 { case leave = 0, enter, check, trust }
     private enum Message {
-        static let settings: UInt8 = 1, alive: UInt8 = 2, calibrate: UInt8 = 3, record: UInt8 = 4, photo: UInt8 = 5
-        static let fetch: UInt8 = 6, got: UInt8 = 7, freecam: UInt8 = 8, useTcp: UInt8 = 9, track: UInt8 = 10
+        static let settings: UInt8 = 1, alive: UInt8 = 2, calibrate: UInt8 = 3, photo: UInt8 = 5
+        static let fetch: UInt8 = 6, got: UInt8 = 7, freecam: UInt8 = 8, useTcp: UInt8 = 9, track: UInt8 = 10, device: UInt8 = 11
     }
 
     private let pairing: Pairing, events: Events
+    private let about: Data // what to call this phone in the PC's list: JSON with name and system
+    // Only used by the task that keeps the connection.
+    private var identity: Identity? // who the PC knows this phone as, or nil if it only has the code
+    private var confirmed: Bool
     private let settings: @Sendable () -> Data
     private let control: @Sendable (Double) -> ControlState
     private let queue = DispatchQueue(label: "cam-net", qos: .userInteractive)
@@ -34,8 +40,8 @@ final class CamClient: @unchecked Sendable {
     private var sealer: RecordCipher?
     private var receiver: VideoReceiver?
 
-    init(pairing: Pairing, events: Events, settings: @escaping @Sendable () -> Data, control: @escaping @Sendable (Double) -> ControlState) {
-        self.pairing = pairing; self.events = events; self.settings = settings; self.control = control
+    init(pairing: Pairing, identity: Identity?, about: Data, events: Events, settings: @escaping @Sendable () -> Data, control: @escaping @Sendable (Double) -> ControlState) {
+        self.pairing = pairing; self.identity = identity; self.about = about; confirmed = identity != nil; self.events = events; self.settings = settings; self.control = control
     }
 
     func start() { running = Task.detached(priority: .userInitiated) { await self.run() } }
@@ -52,8 +58,7 @@ final class CamClient: @unchecked Sendable {
     func sendSettings() { send(Message.settings, settings()) }
     /// Asks the PC to measure how far this game turns for each step of the mouse.
     func calibrate() { send(Message.calibrate, Data()) }
-    func record(_ on: Bool) { send(Message.record, Data([on ? 1 : 0])) }
-    func photo() { send(Message.photo, Data()) }
+    func photo(_ look: PhotoLook) { send(Message.photo, Data([look.rawValue])) }
     func freecam(_ how: Freecam) { send(Message.freecam, Data([how.rawValue])) }
     /// Makes the PC look at the game's picture, so that it can start at once when something is picked.
     func trackReady() { send(Message.track, Data([1])) }
@@ -121,20 +126,27 @@ final class CamClient: @unchecked Sendable {
 
     private func serve(_ c: NWConnection, host: String) async throws -> Link {
         let hello = Data(try await read(c, 5))
-        guard hello == Data("SLOP".utf8) + [3] else { return .outdated }
+        guard hello == Data("SLOP".utf8) + [4] else { return .outdated }
         let serverNonce = Data(try await read(c, SessionKeys.nonceSize)), serverPublic = Data(try await read(c, SessionKeys.publicKeySize))
         let nonce = Data((0..<SessionKeys.nonceSize).map { _ in UInt8.random(in: .min ... .max) }) // the system's secure generator
         let own = Ephemeral()
-        let keys = SessionKeys(pairingKey: pairing.key, serverNonce: serverNonce, clientNonce: nonce, serverPublic: serverPublic,
+        let known = identity, id = known?.id ?? Data(count: Identity.size) // all zero: only the code
+        let keys = SessionKeys(id: id, key: known?.key ?? pairing.key, serverNonce: serverNonce, clientNonce: nonce, serverPublic: serverPublic,
                                clientPublic: own.publicKey, shared: try own.agree(serverPublic))
-        c.send(content: nonce + own.publicKey + keys.clientProof, completion: .idempotent)
+        c.send(content: id + nonce + own.publicKey + keys.clientProof, completion: .idempotent)
         let answer = try await read(c, 33)
-        guard answer.first == 1, keys.isServerProof(Data(answer.dropFirst())) else { return .refused }
+        guard answer.first == 1, keys.isServerProof(Data(answer.dropFirst())) else {
+            // Paired a moment ago, but the connection broke before the PC could write it down? Then the code still works.
+            if known != nil, !confirmed { identity = nil; return .unreachable }
+            return .refused
+        }
+        if known == nil { identity = keys.identity; events.paired(keys.identity) }
 
         var opener = RecordCipher(key: keys.serverToClient)
         let video = VideoReceiver()
         lock.withLock { sealer = RecordCipher(key: keys.clientToServer); receiver = video }
         events.link(.connected)
+        send(Message.device, about)
         sendSettings()
         let controls = startControls(host: host, keys: keys, video: video)
         defer {
@@ -146,6 +158,7 @@ final class CamClient: @unchecked Sendable {
                 let size = Int(try await read(c, 4).big(UInt32.self, at: 0))
                 guard size > RecordCipher.tagSize, size <= RecordCipher.maxRecord else { throw Failure.badRecord }
                 handle(try opener.open(try await read(c, size)))
+                confirmed = true
             }
         } catch { } // the PC went away; the caller reconnects
         return .unreachable

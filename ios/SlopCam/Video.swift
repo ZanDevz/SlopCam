@@ -62,8 +62,13 @@ final class VideoPlayer: @unchecked Sendable {
     private let shownLock = NSLock() // what it delivered; separate, because stopping the decoder waits for its last picture
     private var shown = 0
     private var clock = PlayoutClock()
+    private var look = PhotoLook.original
+    private let painter = LookPainter()
 
     init(onKeyNeeded: @escaping @Sendable () -> Void) { self.onKeyNeeded = onKeyNeeded }
+
+    /// Shows the pictures the way the next photo will look.
+    func set(look l: PhotoLook) { shownLock.withLock { look = l } }
 
     /// Pictures shown since the last call.
     func takeShownCount() -> Int { shownLock.withLock { defer { shown = 0 }; return shown } }
@@ -89,7 +94,8 @@ final class VideoPlayer: @unchecked Sendable {
         if status != noErr { stop(); onKeyNeeded() } // for example after a visit to the home screen
     }
 
-    private func show(_ picture: CVPixelBuffer, ptsUs: Int64) {
+    private func show(_ decoded: CVPixelBuffer, ptsUs: Int64) {
+        let look = shownLock.withLock { self.look }, picture = look == .original ? decoded : painter.paint(decoded, look)
         var description: CMVideoFormatDescription?
         CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: picture, formatDescriptionOut: &description)
         guard let format = description else { return }

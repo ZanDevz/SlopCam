@@ -18,13 +18,19 @@ enum ClipQuality: Int, Codable, CaseIterable { case small, high, best; var short
 
 /// What the user tuned. Saved between runs.
 struct Settings: Codable, Equatable {
-    var gyro = 1.3, drag = 1.0, stabilizer = 0.1, shakeAmount = 0.5, speed = 1.0
-    var holdRight = true, invertDrag = false, grid = false, followRoll = true
+    var gyro = 1.3, drag = 1.0, steady = true, stabilizer = 0.6, shakeAmount = 0.5
+    /// How fast it flies, as shares of the game's own speed: usually, and with Slow on.
+    var speed = 1.0, slowSpeed = 0.25
+    var holdRight = true, invertDrag = false, grid = false, tilt = true
     var shape = VideoShape.vertical, quality = Quality.auto, clip = ClipQuality.high
 }
 
 enum PcState { case waitingForGame, starting, failed, noFfmpeg, unsupported, notFocused, inputOff, freecamOff, freecamChecking, freecamMissing, ready }
-enum Note { case saved, saveFailed, recordFailed, noGyro, noTilt, freecamFirst, heldOddly, calibrated, calibrationFailed, trackLost }
+/// What the PC is doing to find the freecam: how far it got, from 0 to 1, and the keys it tries at the moment.
+struct Scan: Equatable { var step = "", keys = "", part = 0.0 }
+/// What this game's freecam can do. The keys switch it on.
+struct Traits: Equatable { var keys = "", tilts = false, slows = false, faster = false }
+enum Note { case saved, saveFailed, freecamOn, noGyro, noTilt, freecamFirst, heldOddly, calibrated, calibrationFailed, trackLost }
 /// Keeping something in the middle of the picture. Picking waits for the finger, found for the PC.
 enum Tracking: Int { case off, picking, found, following, searching }
 /// Where something is on the screen: middle and size, counted from the middle of the picture in heights of it.
@@ -36,7 +42,7 @@ final class ControlInput: @unchecked Sendable {
     var armed: Bool { get { lock.withLock { on } } set { lock.withLock { on = newValue } } }
     private var on = false
     private let lock = NSLock()
-    struct Hands { var epoch: UInt8 = 0, holdRight = true, slow = false, moveX: Float = 0, moveY: Float = 0, moveZ: Float = 0 }
+    struct Hands { var epoch: UInt8 = 0, holdRight = true, pace: Float = 1, moveX: Float = 0, moveY: Float = 0, moveZ: Float = 0 }
     private var state = Hands()
     func update(_ change: (inout Hands) -> Void) { lock.withLock { change(&state) } }
     var now: Hands { lock.withLock { state } }
@@ -52,28 +58,32 @@ final class CamModel: ObservableObject {
     /// Width by height of the picture as it should be seen, and of all that arrives. The rest fills the corners when it leans.
     @Published private(set) var aspect: CGFloat = 9.0 / 16
     @Published private(set) var filmed: CGFloat = 9.0 / 16
-    /// Walks slowly, for calm shots. Turning is as quick as ever.
-    @Published var slow = false { didSet { let on = slow; input.update { $0.slow = on } } }
+    /// Flies slowly, like Shift in the freecam. Turning is as quick as ever.
+    @Published var slow = false { didSet { setPace() } }
+    @Published private(set) var scan = Scan()
+    @Published private(set) var traits = Traits() { didSet { if traits != oldValue { motion.set(leansItself: traits.tilts); setPace() } } }
+    /// The colours of the next photo.
+    @Published var look: PhotoLook { didSet { UserDefaults.standard.set(Int(look.rawValue), forKey: "look"); showLook() } }
     @Published private(set) var tracking = Tracking.off
     @Published private(set) var mark: Mark?
     @Published private(set) var gyroOn = false
     @Published private(set) var zoom: Float = 1
-    @Published private(set) var recordingSince: Date?
     @Published private(set) var thumbnail: UIImage?
     @Published private(set) var note: Note?
     @Published private(set) var calibrating = false
     @Published private(set) var calibrated = false
-    /// How much of a finished recording has arrived from the PC.
+    /// How much of a photo has arrived from the PC.
     @Published private(set) var transfer: Double?
     /// A code that came from outside the app. Nothing happens until the user agrees.
     @Published var offered: Pairing?
-    @Published var photoMode = false
+    @Published var photoMode = false { didSet { showLook() } }
     /// True right after a code was scanned or the app was opened: the logo plays before the camera appears.
     @Published var intro: Bool
     @Published var shake = Shake.off { didSet { motion.set(shake: shake) } }
     @Published var dolly = false { didSet { motion.set(dolly: dolly) } }
     @Published var settings: Settings { didSet { settingsChanged(from: oldValue) } }
 
+    static let fastest = 4.0
     let motion = MotionEngine()
     private(set) lazy var player = VideoPlayer { [weak self] in Task { @MainActor in self?.client?.needKey() } }
     let input = ControlInput(), pose = PoseBox()
@@ -86,7 +96,6 @@ final class CamModel: ObservableObject {
     private var streamSettings = Data()
     private var clock: Timer?
     private var ticks = 0
-    private var newLink = false
     private lazy var clips = ClipCollector(events: .init(
         fetch: { [weak self] id, have in Task { @MainActor in self?.client?.fetch(id, have: have) } },
         got: { [weak self] id in Task { @MainActor in self?.client?.got(id) } },
@@ -101,11 +110,12 @@ final class CamModel: ObservableObject {
         let store = UserDefaults.standard
         let known = store.string(forKey: "pairing").flatMap(Pairing.init(link:))
         settings = store.data(forKey: "settings").flatMap { try? JSONDecoder().decode(Settings.self, from: $0) } ?? Settings()
+        look = PhotoLook(rawValue: UInt8(clamping: store.integer(forKey: "look"))) ?? .original
         pairing = known
         intro = known != nil
         sensorQueue.maxConcurrentOperationCount = 1
         applySettings()
-        if hasGyro { setGyro(true) }
+        if hasGyro, store.object(forKey: "gyro-on") as? Bool ?? true { setGyro(true) }
     }
 
     // MARK: Pairing and connection
@@ -113,6 +123,7 @@ final class CamModel: ObservableObject {
     func pair(_ p: Pairing) {
         if client != nil, p == pairing { return } // the scanner reports the same code many times
         UserDefaults.standard.set(p.link, forKey: "pairing")
+        UserDefaults.standard.removeObject(forKey: "identity")
         disconnect()
         pairing = p
         intro = true
@@ -124,6 +135,7 @@ final class CamModel: ObservableObject {
 
     func forget() {
         UserDefaults.standard.removeObject(forKey: "pairing")
+        UserDefaults.standard.removeObject(forKey: "identity")
         disconnect()
         pairing = nil
     }
@@ -138,6 +150,7 @@ final class CamModel: ObservableObject {
         let motion = self.motion, input = self.input, player = self.player, clips = self.clips, pose = self.pose, shape = ShapeWatch()
         let events = CamClient.Events(
             link: { [weak self] l in Task { @MainActor in self?.linked(l) } },
+            paired: { UserDefaults.standard.set($0.text, forKey: "identity") }, // the code is used up now, so this must not get lost
             frame: { [weak self] f in
                 player.play(f)
                 if let a = shape.changed(f) { motion.set(filmed: a); Task { @MainActor in self?.filmed = a } }
@@ -153,16 +166,18 @@ final class CamModel: ObservableObject {
             track: { [weak self] box in Task { @MainActor in self?.saw(box) } })
         let box = SettingsBox(streamSettings)
         settingsBox = box
-        client = CamClient(pairing: pairing, events: events, settings: { box.value }, control: { dt in
+        let known = UserDefaults.standard.string(forKey: "identity").flatMap(Identity.init(text:))
+        client = CamClient(pairing: pairing, identity: known, about: about(), events: events, settings: { box.value }, control: { dt in
             let hands = input.now
-            let pace: Float = hands.slow ? 0.35 : 1
-            let o = motion.step(min(dt, 0.1), forward: hands.moveY * pace, side: hands.moveX * pace)
+            let o = motion.step(min(dt, 0.1), forward: hands.moveY * hands.pace, side: hands.moveX * hands.pace)
             guard input.armed else { pose.level(); return ControlState(epoch: hands.epoch) }
             pose.set(o)
             var flags: ControlFlags = hands.holdRight ? [.holdRight] : []
             if o.aiming { flags.insert(.aim) }
-            return ControlState(epoch: hands.epoch &+ o.landings, flags: flags, yaw: o.yaw, pitch: o.pitch, moveX: hands.moveX * pace, moveY: hands.moveY * pace,
-                                moveZ: hands.moveZ * pace, zoom: o.zoom, pose: o.pose)
+            var held = o.pose
+            held.angle = o.roll
+            return ControlState(epoch: hands.epoch &+ o.landings, flags: flags, yaw: o.yaw, pitch: o.pitch, moveX: hands.moveX, moveY: hands.moveY,
+                                moveZ: hands.moveZ, zoom: o.zoom, pose: held, speed: hands.pace)
         })
         client?.start()
         clock = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
@@ -173,13 +188,17 @@ final class CamModel: ObservableObject {
         client?.close()
         client = nil
         clock?.invalidate()
-        recordingSince = nil // the PC keeps recording for a while, in case the user comes right back
         input.armed = false
-        motion.hold(roll: 0); motion.set(steer: 0)
+        motion.turn(x: 0, y: 0)
         tracking = .off; mark = nil
         player.reset()
         sensors.stopDeviceMotionUpdates()
         input.update { $0.moveX = 0; $0.moveY = 0; $0.moveZ = 0 }
+    }
+
+    /// Shown in the PC's list of phones, so that its owner knows which one is which.
+    private func about() -> Data {
+        (try? JSONEncoder().encode(["name": String(UIDevice.current.name.prefix(40)), "system": "iOS \(UIDevice.current.systemVersion)"])) ?? Data()
     }
 
     /// Notices when the picture gets another shape. Only used on the network queue.
@@ -204,11 +223,11 @@ final class CamModel: ObservableObject {
     private func linked(_ l: Link) {
         guard client != nil else { return }
         link = l
-        newLink = l == .connected
         if l != .connected { calibrating = false; input.armed = false } else if !hasGyro { show(.noGyro, seconds: 5) }
     }
 
-    private struct Status: Decodable { var video: String, gameFound: Bool, focused: Bool, inputEnabled: Bool, calibration: String, calibrated: Bool, freecam: String, recording: String, zoomShift: Double?, shown: Double?, track: String?, trackYaw: Double?, trackPitch: Double? }
+    private struct Status: Decodable { var video: String, gameFound: Bool, focused: Bool, inputEnabled: Bool, calibration: String, calibrated: Bool, freecam: String, zoomShift: Double?, shown: Double?, track: String?, trackYaw: Double?, trackPitch: Double?
+        var scanStep: String?, scanKey: String?, scanPart: Double?, toggle: String?, tilts: Bool?, slows: Bool?, faster: Bool? }
 
     private func status(_ json: Data) {
         guard let s = try? JSONDecoder().decode(Status.self, from: json) else { return }
@@ -223,7 +242,8 @@ final class CamModel: ObservableObject {
             else if s.freecam == "missing" { .freecamMissing }
             else if s.freecam != "on" { .freecamOff }
             else { .ready }
-        if newLink { newLink = false; if s.recording == "off" { recordingSince = nil } }
+        scan = Scan(step: s.scanStep ?? "", keys: s.scanKey ?? "", part: min(max(s.scanPart ?? 0, 0), 1))
+        traits = Traits(keys: s.toggle ?? "", tilts: s.tilts ?? false, slows: s.slows ?? false, faster: s.faster ?? false)
         let on = pc == .ready
         let follows = s.track == "following" || s.track == "searching"
         if follows { motion.follow() } else if motion.isFollowing {
@@ -238,14 +258,14 @@ final class CamModel: ObservableObject {
         if tracking.rawValue < Tracking.found.rawValue { mark = nil }
         if s.freecam != "on" { freshFreecam = true }
         if on, !input.armed {
-            if freshFreecam { motion.reset(); oddTold = false } else { motion.resume(yaw: pose.last.yaw, pitch: pose.last.pitch) }
+            if freshFreecam { motion.reset(); oddTold = false; show(.freecamOn, seconds: 4.5) } else { motion.resume(yaw: pose.last.yaw, pitch: pose.last.pitch) }
             freshFreecam = false
             input.update { $0.epoch &+= 1 }
         }
         if let shown = s.shown, (0.2...5).contains(shown), abs(CGFloat(shown) - aspect) > 0.002 { aspect = CGFloat(shown); motion.set(shown: aspect) }
         motion.zoomedOnPc(s.zoomShift ?? 0)
         input.armed = on
-        if !on { motion.hold(roll: 0); motion.set(steer: 0); input.update { $0.moveX = 0; $0.moveY = 0; $0.moveZ = 0 } }
+        if !on { motion.turn(x: 0, y: 0); input.update { $0.moveX = 0; $0.moveY = 0; $0.moveZ = 0 } }
         calibrated = s.calibrated
         let running = s.calibration == "running"
         if calibrating, !running { show(s.calibration == "done" ? .calibrated : .calibrationFailed, seconds: 4) }
@@ -253,13 +273,7 @@ final class CamModel: ObservableObject {
     }
 
     private func heard(_ n: ClipNews) {
-        if n.photo { if n.stage == "failed" { show(.saveFailed) }; return }
-        switch n.stage {
-        case "recording": recordingSince = Date(timeIntervalSinceNow: -n.seconds)
-        case "saving", "ready": recordingSince = nil
-        case "failed": recordingSince = nil; show(.recordFailed, seconds: 5)
-        default: break
-        }
+        if n.photo, n.stage == "failed" { show(.saveFailed) }
     }
 
     // MARK: Camera
@@ -270,10 +284,16 @@ final class CamModel: ObservableObject {
     }
 
     func toggleGyro() { if hasGyro { setGyro(!gyroOn) } else { show(.noGyro, seconds: 4) } }
-    private func setGyro(_ on: Bool) { gyroOn = on; motion.set(gyroOn: on); if on { motion.straightAhead() } }
-    func toggleTilt() { if hasTilt { settings.followRoll.toggle() } else { show(.noTilt, seconds: 4) } }
-    func straighten() { if !blocked() { motion.level() } }
+    private func setGyro(_ on: Bool) {
+        gyroOn = on; motion.set(gyroOn: on)
+        if on { motion.straightAhead() }
+        UserDefaults.standard.set(on, forKey: "gyro-on")
+        applySettings()
+    }
     func enterFreecam() { client?.freecam(.enter) }
+    /// The user switched it on by hand: the PC nudges the camera a little to see whether that is so.
+    func checkFreecam() { client?.freecam(.check) }
+    func cancelScan() { client?.freecam(.leave) }
     func trustFreecam() { client?.freecam(.trust) }
     func toggleFreecam() { client?.freecam(armed ? .leave : .enter) }
     func center() { if !blocked() { motion.center() } }
@@ -284,16 +304,22 @@ final class CamModel: ObservableObject {
     func calibrate() { client?.calibrate() }
     func move(_ x: Float, _ y: Float) {
         if x != 0 || y != 0, blocked() { return }
-        let speed = Float(settings.speed)
-        input.update { $0.moveX = x * speed; $0.moveY = y * speed }
+        input.update { $0.moveX = x; $0.moveY = y }
     }
     func lift(_ z: Float) {
         if z != 0, blocked() { return }
-        let speed = Float(settings.speed)
-        input.update { $0.moveZ = z * speed }
+        input.update { $0.moveZ = z }
     }
-    /// The steering control, from -1 (left) to 1 (right).
-    func steer(_ x: Float) { motion.set(steer: x == 0 || blocked() ? 0 : x) }
+    /// The joystick that turns the camera: 1 is right and up.
+    func turn(_ x: Float, _ y: Float) {
+        let free = (x != 0 || y != 0) && !blocked()
+        motion.turn(x: free ? x : 0, y: free ? y : 0)
+    }
+    private func setPace() {
+        let pace = Float(slow ? settings.slowSpeed : min(settings.speed, traits.faster ? Self.fastest : 1))
+        input.update { $0.pace = pace }
+    }
+    private func showLook() { player.set(look: photoMode ? look : .original) }
 
     func toggleTracking() {
         if tracking != .off { // the PC says when it has let go
@@ -321,11 +347,8 @@ final class CamModel: ObservableObject {
         mark = Mark(x: p.x, y: p.y, w: CGFloat(b.w) * all.width, h: CGFloat(b.h) * all.height, searching: b.searching)
     }
 
-    /// A tilt button: 1 clockwise, -1 the other way, 0 let go.
-    func tilt(_ direction: Double) { motion.hold(roll: direction == 0 || blocked() ? 0 : direction) }
-
     /// Finger movement in fractions of the screen's height, or its speed per second once released.
-    func look(_ d: CGSize, released: Bool) {
+    func drag(_ d: CGSize, released: Bool) {
         guard armed else { if !released { _ = blocked() }; return }
         // Like pushing the picture around: it follows the finger, so the camera turns the other way.
         let degrees = 62 * settings.drag / Double(max(zoom, 1)) * (settings.invertDrag ? 1 : -1)
@@ -333,11 +356,7 @@ final class CamModel: ObservableObject {
         else { motion.drag(yaw: d.width * degrees, pitch: -d.height * degrees) }
     }
 
-    func shutter() {
-        if recordingSince != nil { client?.record(false); recordingSince = nil; return }
-        if blocked() { return }
-        if photoMode { client?.photo() } else { recordingSince = Date(); client?.record(true) } // the PC corrects the time once it runs
-    }
+    func shutter() { if photoMode, !blocked() { client?.photo(look) } }
 
     private func saved(_ ok: Bool, _ small: UIImage?) {
         if ok, let small { thumbnail = small }
@@ -364,7 +383,10 @@ final class CamModel: ObservableObject {
     private var settingsBox: SettingsBox?
 
     private func applySettings() {
-        motion.set(.init(gyroGain: settings.gyro, stabilizer: settings.stabilizer, shakeAmount: settings.shakeAmount, followRoll: settings.followRoll && hasTilt))
+        // Without a gyro, gravity alone is enough for tilting.
+        motion.set(.init(gyroGain: settings.gyro, stabilizer: settings.steady ? settings.stabilizer : 0, shakeAmount: settings.shakeAmount,
+                         stickGain: settings.drag, followRoll: settings.tilt && hasTilt && (gyroOn || !hasGyro)))
+        setPace()
         let right = settings.holdRight
         input.update { $0.holdRight = right }
         let live = settings.quality.stream

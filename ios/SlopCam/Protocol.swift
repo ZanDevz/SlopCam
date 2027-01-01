@@ -28,27 +28,47 @@ struct Ephemeral {
     }
 }
 
-/// Key schedule and mutual proof for a session.
+/// How the PC knows this phone again: made by both sides when they were paired. The PC can forget it, and then only a new code helps.
+struct Identity: Equatable, Sendable {
+    static let size = 16
+    let id: Data, key: Data
+    var text: String { (id + key).map { String(format: "%02x", $0) }.joined() }
+
+    init(id: Data, key: Data) { self.id = id; self.key = key }
+
+    init?(text: String) {
+        let digits = text.compactMap(\.hexDigitValue)
+        guard digits.count == 4 * Self.size, text.count == digits.count else { return nil }
+        let bytes = Data(stride(from: 0, to: digits.count, by: 2).map { UInt8(digits[$0] * 16 + digits[$0 + 1]) })
+        self.init(id: Data(bytes.prefix(Self.size)), key: Data(bytes.suffix(Self.size)))
+    }
+}
+
+/// Key schedule and mutual proof for a session. The secret from the QR code proves who is talking the first time, and the
+/// phone's own key after that.
 struct SessionKeys {
     static let nonceSize = 16, publicKeySize = 65
     let clientProof: Data, serverProof: Data
     let serverToClient: SymmetricKey, clientToServer: SymmetricKey, udpUp: SymmetricKey, udpDown: SymmetricKey
     let sessionId: UInt32
+    /// Who this phone is from now on, if it was paired just now.
+    let identity: Identity
 
-    init(pairingKey: Data, serverNonce: Data, clientNonce: Data, serverPublic: Data, clientPublic: Data, shared: Data) {
+    init(id: Data, key secret: Data, serverNonce: Data, clientNonce: Data, serverPublic: Data, clientPublic: Data, shared: Data) {
         func mac(_ key: Data, _ label: String, _ parts: [Data] = []) -> Data {
             var h = HMAC<SHA256>(key: SymmetricKey(data: key))
             h.update(data: Data(label.utf8))
             parts.forEach { h.update(data: $0) }
             return Data(h.finalize())
         }
-        let all = [serverNonce, clientNonce, serverPublic, clientPublic, shared]
-        clientProof = mac(pairingKey, "client", all)
-        serverProof = mac(pairingKey, "server", all)
-        let session = mac(pairingKey, "session", all)
+        let all = [id, serverNonce, clientNonce, serverPublic, clientPublic, shared]
+        clientProof = mac(secret, "client", all)
+        serverProof = mac(secret, "server", all)
+        let session = mac(secret, "session", all)
         func key(_ label: String) -> SymmetricKey { SymmetricKey(data: mac(session, label).prefix(16)) }
         serverToClient = key("s2c"); clientToServer = key("c2s"); udpUp = key("udp-up"); udpDown = key("udp-down")
         sessionId = mac(session, "id").big(UInt32.self, at: 0)
+        identity = Identity(id: Data(mac(session, "device-id").prefix(16)), key: Data(mac(session, "device").prefix(16)))
     }
 
     /// Takes the same time however many bytes are right.
@@ -96,12 +116,13 @@ struct ControlState {
     var yaw: Float = 0, pitch: Float = 0
     var moveX: Float = 0, moveY: Float = 0, moveZ: Float = 0
     var zoom: Float = 0
-    var pose = Pose() // done to the picture and not to the game
+    var pose = Pose() // its angle leans the game's camera where that works; the rest is done to the picture
+    var speed: Float = 1 // how fast to fly, as a share of the game's own speed
 
     var bytes: Data {
         var d = Data([epoch])
         d.append(big: flags.rawValue)
-        for f in [yaw, pitch, pose.angle, moveX, moveY, moveZ, zoom, pose.x, pose.y, pose.room] { d.append(big: f) }
+        for f in [yaw, pitch, pose.angle, moveX, moveY, moveZ, zoom, pose.x, pose.y, pose.room, speed] { d.append(big: f) }
         return d
     }
 }

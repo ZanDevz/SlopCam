@@ -6,14 +6,16 @@ enum Shake: Int, CaseIterable { case off, handheld, walk, car }
 /// The same maths as MotionEngine.kt on Android. A lock guards everything: sensors, touches and the network each have a thread.
 final class MotionEngine: @unchecked Sendable {
     static let minZoom: Float = 0.5, maxZoom: Float = 5
-    /// Yaw, pitch and zoom steer the game; the pose is done to the picture. The landings go up whenever yaw and pitch start to
-    /// count from somewhere else, which must not turn the camera.
-    struct Output { var yaw: Float, pitch: Float, zoom: Float, aiming: Bool, pose: Pose, landings: UInt8 = 0 }
-    struct Tuning { var gyroGain = 1.3, stabilizer = 0.1, shakeAmount = 0.5, followRoll = true }
+    /// Yaw, pitch and zoom steer the game; the pose is done to the picture. Roll is how far the camera should lean, in the game
+    /// or in the picture. The landings go up whenever yaw and pitch start to count from somewhere else, which must not turn the camera.
+    struct Output { var yaw: Float, pitch: Float, zoom: Float, aiming: Bool, pose: Pose, landings: UInt8 = 0, roll: Float = 0 }
+    /// A stabilizer of 0 is the bare hand, 1 a heavy tripod. The stick is the joystick that turns the camera.
+    struct Tuning { var gyroGain = 1.3, stabilizer = 0.6, shakeAmount = 0.5, stickGain = 1.0, followRoll = true }
 
     private let lock = NSLock()
     private var tuning = Tuning()
     private var shake = Shake.off, gyroOn = false, dolly = false
+    private var leansItself = false // the game's own camera leans, so the picture must not
 
     // Degrees: positive yaw looks right, positive pitch looks up. Yaw counts from where the freecam was switched on, pitch from
     // the horizon. Pitch may go past straight up: the phone did, and the camera waits there until it comes back.
@@ -23,41 +25,46 @@ final class MotionEngine: @unchecked Sendable {
     private var smoothYaw = TwoPole(), smoothPitch = TwoPole(a: MotionEngine.startSeen, b: MotionEngine.startSeen)
     private var easeTau = MotionEngine.quick
     // Pans that play out over time: the return to centre and the test turn.
-    private var easeYaw = 0.0, easePitch = 0.0, glideYaw = 0.0, glidePitch = 0.0
+    private var easeYaw = 0.0, easePitch = 0.0, easeLean = 0.0, glideYaw = 0.0, glidePitch = 0.0
     private var dragging = false, quietFor = 10.0
-    private var lastGyro = 0.0, turnSpeed = 0.0
+    private var lastGyro = 0.0
+    // How fast the camera is meant to turn, in degrees per second: a pan adds up, a trembling hand does not.
+    private var panYaw = 0.0, panPitch = 0.0, panLean = 0.0, yawBefore = 0.0, pitchBefore = MotionEngine.startPitch
     private var time = 0.0, shakeLevel = 0.0, shakeKind = Shake.handheld, hitAge = 10.0, room = 0.0, oddFor = 0.0, walking = 0.0, stepPhase = 0.0
     // Zoom counts in doublings: 0 is the game's normal view, 1 is twice as close.
     private var zoomTarget = 0.0, zoomNow = 0.0, zoomSpeed = 0.0, zoomShift = 0.0 // the shift is what the PC's own mouse wheel added
-    // How far the phone leans; "quarter" is how it is held: 0 upright, 90 on its side.
-    private var leanOff = 0.0 // the lean that "level" made to count as none
-    private var leanTarget = 0.0, lean = 0.0, quarter = 0.0
-    private var turnedSince: Double?, holdKnown = false, holdCos = 1.0, holdSin = 0.0
+    private var zoomGoal: Double? // what somebody asked for and has not got yet, together with that
+    // Which way the phone's top points: along its long side usually, but it goes along when the phone is rolled over. Lying
+    // flat there is no telling, so there it stays as it was.
+    private var hold = 0.0, holdCos = 1.0, holdSin = 0.0
     private var held = (x: 0.0, y: 1.0, z: 0.0) // "up" in the axes of the phone as it is held, length 1
     private var tiltable = 1.0 // 0 only when it lies so flat that nobody can mean a tilt
     private var upright = 1.0 // 1 standing or a little leaned back, 0 lying flat
     private var nodSeen: Double? // how far the phone is tipped, in radians, by the gyro
     private var nodNow = 0.0 // the same by gravity
+    private var leanTarget = 0.0
+    private var leanOff = 0.0 // the lean that "center" made to count as none
+    private var lean = 0.0 // goes on past a half turn, so that it never spins back
+    private var smoothLean = TwoPole()
+    private var least = Double(Pose.steady)
     private static let maxPitch = 87.0
     /// Up and down goes at most this much quicker than the phone, however quick the gyro is set: then the camera looks at the
     /// ground when the phone does, and answers all the way there. At 2.5x it had arrived half way, and coming back up did
     /// nothing at first. Turning has no such end, so there the whole speed counts.
     private static let mostNod = 1.3
     private static let startPitch = -10.0 // what the PC takes for 0; it sees to it that the game's camera is there
-    private static let quick = 0.16, slowly = 0.35, hitSize = 0.055
+    private static let quick = 0.09, slowly = 0.35, hitSize = 0.055
     private static let startSeen = seen(startPitch)
-    // The tilt buttons: they add to the phone's own tilt.
-    private var rollHeld = 0.0, rollExtra = 0.0, rollSpeed = 0.0
-    private var rollEase = 0.0 // what "level" still has to take away
     private var closeness = 1.0
     private var shown = 9.0 / 16, filmed = 9.0 / 16 // width by height of the picture as it is shown, and of all that is filmed
-    // The steering control. Two filters in a row, so that even the start of a bend is round.
-    private var steer = 0.0, steerGoal = 0.0, steerSpeed = 0.0
+    // The joystick that turns the camera. Two filters in a row, so that even the start of a bend is round.
+    private var stickX = 0.0, stickY = 0.0
+    private var turnBySide = Push(), turnByHeight = Push()
     private var following = false, landings: UInt8 = 0
     private var lastYaw = 0.0
     private var turning = 0.0 // degrees per second, smoothed: leans the car in a bend
     private var body = 0.0, bodySpeed = 0.0 // how far the car's springs are pushed in, and how fast that changes
-    private static let shakeRoom = 0.024, steerPerSecond = 95.0
+    private static let shakeRoom = 0.05, turnPerSecond = 110.0, risePerSecond = 70.0
 
     private func locked<T>(_ work: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return work() }
 
@@ -65,8 +72,9 @@ final class MotionEngine: @unchecked Sendable {
     func set(shake s: Shake) { locked { shake = s } }
     func set(gyroOn on: Bool) { locked { gyroOn = on } }
     func set(dolly on: Bool) { locked { dolly = on } }
-    /// 1 turns right as fast as it goes, -1 left.
-    func set(steer x: Float) { locked { steer = Double(min(max(x, -1), 1)) } }
+    func set(leansItself on: Bool) { locked { leansItself = on } }
+    /// The joystick: 1 is right or up as fast as it goes.
+    func turn(x: Float, y: Float) { locked { stickX = Double(x); stickY = Double(y) } }
     func set(shown s: CGFloat) { locked { shown = Double(s) } }
     func set(filmed f: CGFloat) { locked { filmed = Double(f) } }
 
@@ -75,7 +83,8 @@ final class MotionEngine: @unchecked Sendable {
     /// and jumps by half a turn. Turning about the true vertical is always yaw, tipping the phone's top is always pitch.
     /// Pitch is absolute, like on a real camera: the same way of holding the phone always looks at the same height,
     /// and an upright one looks straight ahead.
-    /// Rolling it like a steering wheel tilts the camera while the phone stands, and turns the camera when it lies flat.
+    /// Rolling it like a steering wheel tilts the camera while the phone stands, all the way round if need be, and turns the
+    /// camera when it lies flat.
     func onGyro(_ w: (x: Double, y: Double, z: Double), up g: (x: Double, y: Double, z: Double), at seconds: Double) {
         locked {
             let dt = seconds - lastGyro
@@ -118,13 +127,12 @@ final class MotionEngine: @unchecked Sendable {
                 jump(to: pitch - turn * 180 / .pi * nodGain, Self.slowly)
             }
             nodSeen = nod
-            turnSpeed += (hypot(yawRate, pitchRate) * 180 / .pi - turnSpeed) * (1 - exp(-dt / 0.03))
             // Close up, the same movement of the hand covers far more of the picture.
             let closer = pow(2, zoomNow + zoomShift), scale = 180 / .pi / max(1, closer).squareRoot()
             yaw += yawRate * dt * scale * tuning.gyroGain
             pitch += (pitchRate * dt + fix) * scale * nodGain
             // What a zoomed-in stretch, a finger or following something left over goes away again while the phone moves.
-            if closer < 1.2 { pitch += (zero + nod * 180 / .pi * nodGain - pitch) * (1 - exp(-dt * min(speed, 1))) }
+            if closer < 1.2, !turnByHeight.moves { pitch += (zero + nod * 180 / .pi * nodGain - pitch) * (1 - exp(-dt * min(speed, 1))) }
             anchor = zero
         }
     }
@@ -145,7 +153,7 @@ final class MotionEngine: @unchecked Sendable {
     private func jump(to next: Double, _ tau: Double) {
         let by = Self.seen(next) - Self.seen(pitch)
         smoothPitch.shift(by); easePitch -= by; easeTau = tau
-        pitch = next
+        pitch = next; pitchBefore = next
     }
 
     /// A finger moves the pitch: straight up and straight down are the end.
@@ -156,47 +164,48 @@ final class MotionEngine: @unchecked Sendable {
     /// The direction of "up" tells how far the phone leans to one side. Works without a gyro.
     func onGravity(_ g: (x: Double, y: Double, z: Double)) { locked { _ = pose(g) } }
 
-    /// How the phone is held, and how far it leans to one side. Measured from the nearest way of holding it, so filming with
-    /// the phone on its side is not a tilt of 90 degrees.
+    /// How the phone is held, and how far it leans to one side.
     private func pose(_ g: (x: Double, y: Double, z: Double)) -> Bool {
         let length = (g.x * g.x + g.y * g.y + g.z * g.z).squareRoot()
         guard length > 1e-3 else { return false }
-        let level = hypot(g.x, g.y) / length
-        let angle = atan2(-g.x, g.y) * 180 / .pi
-        func from(_ base: Double) -> Double { (angle - base).remainder(dividingBy: 360) }
-        // Only a phone that rests on its side is held that way. One on its way there still tilts the camera.
-        let near = (angle / 90).rounded() * 90
-        if level > 0.8, abs(from(quarter)) > 60, abs(from(near)) < 25 {
-            if !holdKnown || (turnedSince.map { time - $0 > 1.2 } ?? false) { quarter = near; turnedSince = nil; nodSeen = nil }
-            else if turnedSince == nil { turnedSince = time }
-        } else { turnedSince = nil }
-        holdKnown = true
-        holdCos = cos(quarter * .pi / 180); holdSin = sin(quarter * .pi / 180)
-        held = ((g.x * holdCos + g.y * holdSin) / length, (g.y * holdCos - g.x * holdSin) / length, g.z / length)
-        let side = hypot(held.y, held.z)
         func rise(_ value: Double) -> Double { let x = min(max(value, 0), 1); return x * x * (3 - 2 * x) }
-        // Leaning far over looks the same as lying on an edge. What it was before tells them apart.
-        if abs(held.x) < 0.45 { upright = rise((held.y / side - 0.4) / 0.38); tiltable = rise((held.y / side - 0.18) / 0.2) }
-        let off = atan2(-held.x, (held.y * held.y + held.z * held.z * (1 - upright)).squareRoot()) * 180 / .pi
+        func turn(_ to: Double) { hold = Self.half(to); holdCos = cos(hold * .pi / 180); holdSin = sin(hold * .pi / 180) }
+        func across() -> Double { (g.x * holdCos + g.y * holdSin) / length }
+        func lengthwise() -> Double { (g.y * holdCos - g.x * holdSin) / length }
+        let uz = g.z / length, standing = hypot(g.x, g.y) / length
+        // Leaned over while it stands or tipped over while it lies: what it was before tells them apart.
+        let stands = lengthwise() / max(hypot(lengthwise(), uz), 1e-6)
+        let side = rise((abs(across()) - 0.82) / 0.12) // stood up on another edge
+        upright = max(rise((stands - 0.4) / 0.38), side); tiltable = max(rise((stands - 0.18) / 0.2), side)
+        let rolled = atan2(-g.x, g.y) * 180 / .pi
+        turn(hold + Self.half(rolled - hold) * upright * rise((standing - 0.35) / 0.25))
+        if standing < 0.3 { turn(hold * 0.998) } // after a while on the table its own top is the top again
+        let ux = across(), uy = lengthwise()
+        held = (ux, uy, uz)
+        let long = uy + (uy * uy + uz * uz * (1 - upright)).squareRoot() - abs(uy) // so that it leans less the flatter it lies
+        let off = Self.half(hold + atan2(-ux, long) * 180 / .pi)
         // Nobody holds a phone perfectly level, least of all in the lap; the first few degrees do not count.
         // They fade in instead of being cut off, so that beyond them the camera leans exactly as far as the phone.
         let slack = 2 + 10 * (1 - upright)
-        leanTarget = min(max(off * rise((abs(off) - slack) / (3 * slack)), -60), 60) * tiltable
-        // "Level" holds until the phone itself is level again.
+        leanTarget = off * rise((abs(off) - slack) / (3 * slack)) * tiltable
+        // "Center" holds until the phone itself is level again.
         leanOff = leanOff > 0 ? min(leanOff, max(leanTarget, 0)) : max(leanOff, min(leanTarget, 0))
-        nodNow = atan2(-held.z, along(held.x, held.y))
+        nodNow = atan2(-uz, along(ux, uy))
         return true
     }
+
+    /// The same angle, by the short way.
+    private static func half(_ degrees: Double) -> Double { degrees - 360 * ((degrees + 180) / 360).rounded(.down) }
 
     /// The freecam was just switched on, at its normal view. From where it looks now, the camera swings to where the phone points.
     func reset() {
         locked {
-            rollExtra = 0; rollSpeed = 0; rollEase = 0; leanOff = 0; oddFor = 0; hitAge = 10
-            steerSpeed = 0; steerGoal = 0; following = false; turning = 0; closeness = 1
-            yaw = 0; pitch = Self.startPitch
+            lean = 0; smoothLean = TwoPole(); leanOff = 0; easeLean = 0; least = 1; oddFor = 0; hitAge = 10
+            turnBySide = Push(); turnByHeight = Push(); following = false; turning = 0; closeness = 1
+            yaw = 0; pitch = Self.startPitch; yawBefore = yaw; pitchBefore = pitch
             smoothYaw = TwoPole(); smoothPitch = TwoPole(a: Self.startSeen, b: Self.startSeen)
             glideYaw = 0; glidePitch = 0; easeYaw = 0; easePitch = 0
-            zoomTarget = 0; zoomNow = 0; zoomSpeed = 0
+            zoomTarget = 0; zoomNow = 0; zoomSpeed = 0; zoomShift = 0; zoomGoal = nil
             lookStraight()
         }
     }
@@ -204,7 +213,7 @@ final class MotionEngine: @unchecked Sendable {
     /// The game was away for a moment with its freecam still on: the camera is where it was, but the phone has moved.
     func resume(yaw then: Float, pitch pitchThen: Float) {
         locked {
-            yaw = Double(then); smoothYaw = TwoPole(a: yaw, b: yaw); easeYaw = 0
+            yaw = Double(then); smoothYaw = TwoPole(a: yaw, b: yaw); easeYaw = 0; yawBefore = yaw
             glideYaw = 0; glidePitch = 0
             let now = Self.seen(pitch)
             smoothPitch = TwoPole(a: now, b: now)
@@ -214,17 +223,6 @@ final class MotionEngine: @unchecked Sendable {
 
     /// The phone is held calmly but points far up or down, perhaps by somebody lying in bed, who needs to know about "center".
     var heldOddly: Bool { locked { oddFor > 4 } }
-
-    /// 1 while the button for tilting clockwise is down, -1 for the other one.
-    func hold(roll: Double) { locked { rollHeld = roll } }
-    /// Level, however the phone leans at the moment. Swings there instead of jumping.
-    func level() {
-        locked {
-            rollEase += rollExtra + lean
-            rollExtra = 0; rollSpeed = 0; lean = 0
-            leanOff = tuning.followRoll ? leanTarget : 0
-        }
-    }
 
     /// The PC keeps something in the middle of the picture. Until it stops, neither phone nor finger turns the camera.
     func follow() {
@@ -243,11 +241,11 @@ final class MotionEngine: @unchecked Sendable {
         locked {
             guard following else { return }
             following = false
-            yaw = Double(then); smoothYaw = TwoPole(a: yaw, b: yaw); easeYaw = 0
+            yaw = Double(then); smoothYaw = TwoPole(a: yaw, b: yaw); easeYaw = 0; yawBefore = yaw
             pitch = Self.raw(Double(pitchThen) + Self.startSeen)
             let now = Self.seen(pitch)
             smoothPitch = TwoPole(a: now, b: now); easePitch = 0
-            steerSpeed = 0; steerGoal = 0; landed = true
+            pitchBefore = pitch; turnBySide = Push(); turnByHeight = Push(); landed = true
             landings &+= 1
         }
     }
@@ -262,27 +260,38 @@ final class MotionEngine: @unchecked Sendable {
         locked { dragging = false; if following { return }; glideYaw = min(max(yawSpeed, -220), 220); glidePitch = min(max(pitchSpeed, -220), 220) }
     }
 
-    /// Looks straight ahead, and the way it did at the start. The way the phone is held now counts as upright.
+    /// Straight ahead, level, and the way it looked at the start, at once. The way the phone is held now counts as upright.
     func center() {
         locked {
             if following { return }
-            easeYaw += yaw; smoothYaw.shift(-yaw); yaw = 0
+            pan((yaw / 360).rounded() * 360 - yaw) // the short way, however often it went round
             jump(to: 0, Self.quick); anchor = nil
             glideYaw = 0; glidePitch = 0
+            leanOff = leanTarget
+            let by = Self.half(-lean)
+            lean += by; smoothLean.shift(by); easeLean -= by
         }
     }
 
+    /// The camera turns by this much in one smooth movement.
+    private func pan(_ by: Double) { yaw += by; yawBefore += by; smoothYaw.shift(by); easeYaw -= by; easeTau = Self.quick }
     /// Pans by an exact angle, to check that the game turns as far as the phone does.
-    func turn(by degrees: Double) { locked { yaw += degrees; easeYaw -= degrees } }
+    func turn(by degrees: Double) { locked { pan(degrees) } }
     func hit() { locked { hitAge = 0 } }
 
     /// 1 is the game's normal view, 2 twice as close, 0.5 twice as wide.
-    func zoom(to factor: Float) { locked { zoomTarget = Self.doublings(factor) - zoomShift } }
+    func zoom(to factor: Float) { locked { aim(at: factor) } }
     /// Pinching: closer by this factor than wherever the zoom is heading.
-    func zoom(by factor: Float) { locked { zoomTarget = Self.doublings(Float(pow(2, zoomTarget + zoomShift)) * factor) - zoomShift } }
+    func zoom(by factor: Float) { locked { aim(at: Float(pow(2, zoomTarget + zoomShift)) * factor) } }
+    private func aim(at factor: Float) { let goal = Self.doublings(factor); zoomGoal = goal; zoomTarget = goal - zoomShift }
     /// Somebody turned the wheel of the PC's mouse: the camera is this many doublings closer than the phone asked for.
     func zoomedOnPc(_ doublings: Double) {
-        locked { if doublings != zoomShift { zoomShift = doublings; zoomTarget = zoomNow; zoomSpeed = 0 } } // the last hand wins
+        locked {
+            if doublings == zoomShift { return }
+            zoomShift = doublings
+            // Somebody tapped a lens on the phone: that is where it goes, even if the PC only now says what its wheel did before.
+            if let zoomGoal { zoomTarget = zoomGoal - doublings } else { zoomTarget = zoomNow; zoomSpeed = 0 } // the last hand wins
+        }
     }
     /// The zoom as it is right now, on its way to the target.
     var zoomFactor: Float { locked { Float(pow(2, zoomNow + zoomShift)) } }
@@ -294,30 +303,41 @@ final class MotionEngine: @unchecked Sendable {
             time += dt
             yaw += glideYaw * dt; push(pitch: glidePitch * dt)
             glideYaw *= exp(-dt / 0.28); glidePitch *= exp(-dt / 0.28)
-            easeYaw *= exp(-dt / easeTau); easePitch *= exp(-dt / easeTau)
+            let ease = exp(-dt / easeTau)
+            easeYaw *= ease; easePitch *= ease; easeLean *= ease
 
-            // Like a steering wheel: a small push is a gentle curve, and the turn starts and ends softly.
-            let turn = following ? 0 : steer * (0.35 + 0.65 * abs(steer)) * Self.steerPerSecond / max(1, pow(2, zoomNow + zoomShift)).squareRoot()
-            let soft = 1 - exp(-dt / 0.08)
-            steerGoal += (turn - steerGoal) * soft
-            steerSpeed += (steerGoal - steerSpeed) * soft
-            if turn == 0, abs(steerSpeed) + abs(steerGoal) < 0.05 { steerSpeed = 0; steerGoal = 0 }
-            if !following { yaw += steerSpeed * dt }
+            // The further the joystick is pushed, the quicker it turns; a small push is a gentle curve.
+            let closer = max(0, zoomNow + zoomShift), force = following ? 0 : min(hypot(stickX, stickY), 1)
+            let pace = force > 0 ? (0.35 + 0.65 * force) / pow(2, closer).squareRoot() * tuning.stickGain : 0
+            // Nobody pushes a stick exactly sideways. A little up or down is not meant.
+            let rise = abs(stickY) < 0.3 * abs(stickX) ? 0 : stickY
+            yaw += turnBySide.step(stickX * pace * Self.turnPerSecond, dt) * dt
+            push(pitch: turnByHeight.step(rise * pace * Self.risePerSecond, dt) * dt)
 
-            lean += ((tuning.followRoll ? leanTarget - leanOff : 0) - lean) * (1 - exp(-dt / 0.05))
-            rollSpeed += (rollHeld * 45 - rollSpeed) * (1 - exp(-dt / 0.13))
-            rollExtra = min(max(rollExtra + rollSpeed * dt, -180), 180)
-            if rollHeld == 0, abs(rollExtra) < 2.5 { rollExtra *= exp(-dt / 0.2) } // let go nearly level means level
-            rollEase *= exp(-dt / 0.16)
-            let busy = dragging || steerSpeed != 0 || abs(glideYaw) + abs(glidePitch) > 0.5 || abs(easeYaw) + abs(easePitch) > 0.05
+            // Smooth while the hand is nearly still, direct as soon as it really moves. Trembling is quick too, but leads
+            // nowhere, so it does not count as moving. Close up it shows more.
+            if dt > 0 {
+                let k = 1 - exp(-dt / 0.1)
+                panYaw += ((yaw - yawBefore) / dt - panYaw) * k
+                panPitch += ((pitch - pitchBefore) / dt - panPitch) * k
+            }
+            yawBefore = yaw; pitchBefore = pitch
+            let calm = 0.9 * tuning.stabilizer * tuning.stabilizer * (1 + 0.35 * closer)
+            func lag(_ speed: Double) -> Double { calm / (1 + pow(speed / 12, 1.5)) }
+            let panSpeed = hypot(panYaw, panPitch), tau = lag(panSpeed)
+
+            let leaning = Self.half((tuning.followRoll ? leanTarget - leanOff : 0) - lean)
+            if dt > 0 { panLean += (leaning / dt - panLean) * (1 - exp(-dt / 0.1)) }
+            lean += leaning
+            if abs(lean) >= 540 { let by: Double = lean > 0 ? -360 : 360; lean += by; smoothLean.shift(by) }
+            let level = smoothLean.step(lean, 0.06 + lag(abs(panLean)), dt) + easeLean
+
+            let busy = dragging || turnBySide.moves || turnByHeight.moves || abs(glideYaw) + abs(glidePitch) > 0.5 || abs(easeYaw) + abs(easePitch) > 0.05
             quietFor = busy ? 0 : quietFor + dt
 
-            // Smooth while the hand is nearly still, direct as soon as it really moves.
-            turnSpeed *= exp(-dt / 0.25)
-            let tau = 0.9 * tuning.stabilizer * tuning.stabilizer / (1 + turnSpeed / 20)
             let y = smoothYaw.step(yaw, tau, dt) + easeYaw
             let p = smoothPitch.step(Self.seen(pitch), tau, dt) + easePitch - Self.startSeen
-            if gyroOn, abs(pitch) > 50, turnSpeed < 15 { oddFor += dt } else if turnSpeed > 40 { oddFor = 0 }
+            if gyroOn, abs(pitch) > 50, panSpeed < 15 { oddFor += dt } else if panSpeed > 40 { oddFor = 0 }
             if dt > 0 { turning += (min(max((y - lastYaw) / dt, -200), 200) - turning) * (1 - exp(-dt / 0.2)) }
             lastYaw = y
 
@@ -334,19 +354,22 @@ final class MotionEngine: @unchecked Sendable {
             room += (need - room) * (1 - exp(-dt / (need > room ? 0.02 : 0.3)))
             if room < 0.0002 { room = 0 }
 
-            if dolly { zoomTarget -= Double(forward) * 0.37 * dt }
+            if dolly, forward != 0 { zoomTarget -= Double(forward) * 0.37 * dt; zoomGoal = nil }
             // The wheel may go further than the phone does; that alone must not pull the zoom back.
             if dolly { zoomTarget = min(max(zoomTarget, min(zoomNow, Self.doublings(Self.minZoom) - zoomShift)), max(zoomNow, Self.doublings(Self.maxZoom) - zoomShift)) }
             // A critically damped spring: starts gently, never overshoots, and can be redirected at any moment.
             let spring = 11.0, gap = zoomNow - zoomTarget, k = zoomSpeed + spring * gap, decay = exp(-spring * dt)
             zoomNow = zoomTarget + (gap + k * dt) * decay
             zoomSpeed = (zoomSpeed - spring * k * dt) * decay
-            if abs(zoomTarget - zoomNow) < 0.002, abs(zoomSpeed) < 0.01 { zoomNow = zoomTarget; zoomSpeed = 0 }
+            if abs(zoomTarget - zoomNow) < 0.002, abs(zoomSpeed) < 0.01 { zoomNow = zoomTarget; zoomSpeed = 0; zoomGoal = nil }
 
             let x = s.x * shakeLevel + Self.hitSize * hit * sin(hitAge * 47), down = s.y * shakeLevel + Self.hitSize * hit * sin(hitAge * 61)
-            let angle = lean + rollExtra + rollEase + s.angle * shakeLevel + 4 * hit * sin(hitAge * 39)
+            let rock = s.angle * shakeLevel + 4 * hit * sin(hitAge * 39), angle = leansItself ? rock : level + rock
+            least += ((leansItself ? 1 : Double(Pose.steady)) - least) * (1 - exp(-dt / 0.15))
+            let pose = Pose(angle: Float(angle), x: Float(min(max(x, -room), room)), y: Float(min(max(down, -room), room)),
+                            room: Float(steadyRoom(angle, dt)), least: Float(least))
             return Output(yaw: Float(y), pitch: Float(p), zoom: Float(zoomNow), aiming: gyroOn || following || quietFor < 0.3 + 4 * tau,
-                          pose: Pose(angle: Float(angle), x: Float(min(max(x, -room), room)), y: Float(min(max(down, -room), room)), room: Float(steadyRoom(angle, dt))), landings: landings)
+                          pose: pose, landings: landings, roll: Float(leansItself ? level : angle))
         }
     }
 
@@ -354,7 +377,7 @@ final class MotionEngine: @unchecked Sendable {
     /// every rocking of the hand; so it comes closer at once and goes back slowly. Told to the PC as room, which does the same.
     private func steadyRoom(_ angle: Double, _ dt: Double) -> Double {
         let all = Pose.all(shown: CGFloat(shown), filmed: CGFloat(filmed)), allW = Double(all.width), allH = Double(all.height)
-        let need = Double(Pose(angle: Float(angle), x: 0, y: 0, room: Float(room)).enlarge(shown: CGSize(width: shown, height: 1), all: all))
+        let need = Double(Pose(angle: Float(angle), x: 0, y: 0, room: Float(room), least: Float(least)).enlarge(shown: CGSize(width: shown, height: 1), all: all))
         closeness = need > closeness ? need : closeness + (need - closeness) * (1 - exp(-dt / 1.8))
         if closeness - need < 0.002 { closeness = need; return room }
         let a = angle * .pi / 180, c = abs(cos(a)), n = abs(sin(a))
@@ -362,44 +385,48 @@ final class MotionEngine: @unchecked Sendable {
         return min(max(left, room), max(room, 0.2))
     }
 
-    /// The springs of a car: they answer to the road, dip when it brakes and rise when it speeds up.
+    /// The springs of a car: they answer to the road and its holes, dip when it brakes and rise when it speeds up.
     private func drive(_ dt: Double, _ surge: Double) {
-        let bumps = 0.006 * noise(time * 1.7, 11) + 0.010 * pow(noise(time * 0.9, 12), 3) + 0.004 * noise(time * 3.7, 13)
-        let road = walking * bumps - 0.010 * surge
+        let hole = pow(max(0, noise(time * 1.15, 12)), 4) // now and then
+        let bumps = 0.014 * noise(time * 1.9, 11) + 0.030 * (hole - 0.07) + 0.010 * noise(time * 4.3, 13)
+        let road = walking * bumps - 0.030 * surge
         var left = dt
         while left > 0 { // in small steps, or a slow phone would make it swing up
             let h = min(left, 0.01)
             left -= h
-            bodySpeed += ((road - body) * 180 - bodySpeed * 11) * h
+            bodySpeed += ((road - body) * 90 - bodySpeed * 5.5) * h // 1.5 times a second, and it swings on a little
             body += bodySpeed * h
         }
     }
 
-    /// Right, down (in heights of the picture) and lean (degrees) at normal strength.
+    /// Right, down (in heights of the picture) and lean (degrees) at normal strength. Stays within the room for shakes.
     private func shakeNow() -> (x: Double, y: Double, angle: Double) {
         let t = time
-        // Somebody holding a camera: it drifts slowly, and trembles only a little.
+        // Somebody holding a camera: it wanders, the arms correct it, and the muscles tremble.
         func hand(_ k: Double) -> (x: Double, y: Double, angle: Double) {
-            let x = 0.0092 * noise(t * 0.45, 1) + 0.0044 * noise(t * 1.3, 2) + 0.0008 * noise(t * 5.5, 3)
-            let y = 0.0088 * noise(t * 0.40, 4) + 0.0046 * noise(t * 1.2, 5) + 0.0009 * noise(t * 6.1, 6)
-            return (k * x, k * y, k * (0.55 * noise(t * 0.35, 7) + 0.25 * noise(t * 1.1, 8)))
+            let x = 0.0150 * noise(t * 0.55, 1) + 0.0085 * noise(t * 1.7, 2) + 0.0016 * noise(t * 15, 3)
+            let y = 0.0140 * noise(t * 0.50, 4) + 0.0090 * noise(t * 1.6, 5) + 0.0018 * noise(t * 16, 6)
+            return (k * x, k * y, k * (0.95 * noise(t * 0.45, 7) + 0.50 * noise(t * 1.5, 8)))
         }
         switch shakeKind {
-        case .off, .handheld: return hand(1 + 0.35 * walking)
+        case .off, .handheld: return hand(1 + 0.3 * walking)
         case .walk:
-            // The body sinks and rises once with every step and sways from foot to foot. It only does so on the move.
-            let h = hand(1 - 0.4 * walking)
-            let stride = walking.squareRoot() * (1 + 0.2 * noise(stepPhase * 0.5, 9)) // no two steps are the same
-            let x = h.x + stride * 0.0075 * sin(.pi * stepPhase)
-            let y = h.y + stride * (0.0095 * cos(2 * .pi * stepPhase) + 0.0022 * cos(4 * .pi * stepPhase + 0.6))
-            return (x, y, h.angle + stride * 0.55 * sin(.pi * stepPhase + 0.5))
+            // The body sinks and rises once with every step, and every foot that lands jolts it. It sways from foot to foot,
+            // so that takes twice as long. It only does so on the move.
+            let h = hand(0.75 - 0.25 * walking)
+            let stride = walking.squareRoot() * (1 + 0.22 * noise(stepPhase * 0.5, 9)) // no two steps are the same
+            let since = stepPhase - stepPhase.rounded(.down), jolt = exp(-since * 7) * sin(2 * .pi * 2.5 * since)
+            let bob = 0.0190 * cos(2 * .pi * stepPhase) + 0.0040 * cos(4 * .pi * stepPhase + 0.6) + 0.0085 * jolt
+            let sway = 1.35 * sin(.pi * stepPhase + 0.5) + 0.35 * jolt
+            return (h.x + stride * 0.0135 * sin(.pi * stepPhase), h.y + stride * bob, h.angle + stride * sway)
         case .car:
             // The engine hums, the road shakes the more the faster it goes, and in a bend the car leans outwards.
-            let hum = 0.0004 + 0.0009 * walking
+            let hum = 0.0007 + 0.0019 * walking
             let bend = min(max(turning / 45, -1.5), 1.5) * (0.35 + 0.65 * walking)
-            let x = 0.0025 * walking * noise(t * 0.8, 14) + hum * noise(t * 9.0, 15)
-            let y = body + 0.0012 * noise(t * 0.5, 16) + hum * noise(t * 10.0, 17)
-            return (x, y, -2.2 * bend + walking * 0.45 * noise(t * 1.1, 18))
+            let x = 0.0075 * walking * noise(t * 1.2, 14) + hum * noise(t * 19, 15) - 0.006 * bend
+            let y = body + 0.0012 * noise(t * 0.5, 16) + hum * noise(t * 22, 17)
+            let rough = walking * (1.1 * noise(t * 1.5, 18) + 0.35 * noise(t * 3.4, 19))
+            return (x, y, -3.2 * bend + rough + 12 * hum * noise(t * 17, 20))
         }
     }
 
@@ -423,6 +450,19 @@ final class MotionEngine: @unchecked Sendable {
             a += (target - a) * k
             b += (a - b) * k
             return b
+        }
+    }
+
+    /// How fast a joystick turns the camera: starts and ends softly.
+    private struct Push {
+        private var goal = 0.0, speed = 0.0
+        var moves: Bool { speed != 0 || goal != 0 }
+        mutating func step(_ wanted: Double, _ dt: Double) -> Double {
+            let k = 1 - exp(-dt / 0.055)
+            goal += (wanted - goal) * k
+            speed += (goal - speed) * k
+            if wanted == 0, abs(speed) + abs(goal) < 0.05 { goal = 0; speed = 0 }
+            return speed
         }
     }
 }

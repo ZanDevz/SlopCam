@@ -24,7 +24,7 @@ struct SlopCamApp: App {
         }
         .onChange(of: phase) { now in
             UIApplication.shared.isIdleTimerDisabled = now == .active
-            // Not on .inactive: a permission question or a notification must not end a recording.
+            // Not on .inactive: a permission question or a notification must not break the connection.
             if now == .active { model.connect() } else if now == .background { model.disconnect() }
         }
     }
