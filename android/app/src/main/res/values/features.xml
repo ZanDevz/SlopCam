@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Names of things one can tap. English everywhere, like on most cameras; only the explanations are translated. -->
+<resources>
+    <string name="app_name" translatable="false">SlopCam</string>
+    <string name="move" translatable="false">Move</string>
+    <string name="look" translatable="false">Look</string>
+    <string name="rise" translatable="false">Up</string>
+    <string name="sink" translatable="false">Down</string>
+    <string name="zoom" translatable="false">Zoom</string>
+    <string name="center" translatable="false">Center</string>
+    <string name="shake_off" translatable="false">Off</string>
+    <string name="shake_hand" translatable="false">Handheld</string>
+    <string name="shake_walk" translatable="false">Walk</string>
+    <string name="shake_car" translatable="false">Car</string>
+    <string name="hit" translatable="false">Impact</string>
+    <string name="dolly" translatable="false">Dolly Zoom</string>
+    <string name="slow" translatable="false">Slow</string>
+    <string name="fast" translatable="false">Fast</string>
+    <string name="tilt" translatable="false">Tilt</string>
+    <string name="stabilizer" translatable="false">Stabilizer</string>
+    <string name="freecam" translatable="false">Freecam</string>
+    <string name="grid" translatable="false">Grid</string>
+    <string name="track" translatable="false">Track</string>
+    <string name="filters" translatable="false">Filters</string>
+    <string name="gyro_on" translatable="false">Gyro On</string>
+    <string name="gyro_off" translatable="false">Gyro Off</string>
+    <string name="mode_live" translatable="false">LIVE</string>
+    <string name="mode_photo" translatable="false">PHOTO</string>
+    <string name="take_photo" translatable="false">Take Photo</string>
+    <string name="last_shot" translatable="false">Last Photo</string>
+    <string name="tools" translatable="false">Effects</string>
+    <string name="processing" translatable="false">Processing</string>
+    <string name="settings" translatable="false">Settings</string>
+    <string name="set_motion" translatable="false">Motion</string>
+    <string name="set_gyro" translatable="false">Gyro Speed</string>
+    <string name="set_drag" translatable="false">Look Speed</string>
+    <string name="set_speed" translatable="false">Speed</string>
+    <string name="set_slow" translatable="false">Slow Speed</string>
+    <string name="set_stabilizer" translatable="false">Stabilizer Strength</string>
+    <string name="set_shake" translatable="false">Effect Strength</string>
+    <string name="set_right" translatable="false">Hold Right Click</string>
+    <string name="set_invert" translatable="false">Invert Touch</string>
+    <string name="set_match" translatable="false">Match the Game</string>
+    <string name="set_calibrate" translatable="false">Auto Calibrate</string>
+    <string name="set_turn" translatable="false">Test Turn 90°</string>
+    <string name="set_video" translatable="false">Picture</string>
+    <string name="set_shape" translatable="false">Picture Shape</string>
+    <string name="shape_vertical" translatable="false">Vertical</string>
+    <string name="shape_horizontal" translatable="false">Horizontal</string>
+    <string name="shape_square" translatable="false">Square</string>
+    <string name="shape_auto" translatable="false">Auto</string>
+    <string name="set_quality" translatable="false">Live Quality</string>
+    <string name="quality_auto" translatable="false">Auto</string>
+    <string name="quality_saver" translatable="false">Saver</string>
+    <string name="quality_balanced" translatable="false">Balanced</string>
+    <string name="quality_sharp" translatable="false">Sharp</string>
+    <string name="set_clip" translatable="false">Photo Quality</string>
+    <string name="clip_small" translatable="false">Small</string>
+    <string name="clip_high" translatable="false">High</string>
+    <string name="clip_best" translatable="false">Best</string>
+    <string name="set_forget" translatable="false">Disconnect PC</string>
+</resources>

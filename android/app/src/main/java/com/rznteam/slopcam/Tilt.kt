@@ -7,17 +7,18 @@ import kotlin.math.max
 import kotlin.math.sin
 
 /**
- * How the picture sits in the camera right now: leaned over and shaken. Most games' freecam has no key for leaning, and all of
- * them smooth a shake away, so both are done to the picture: here at once, and on the PC in recordings and photos.
+ * How the picture sits in the camera right now: leaned over and shaken. Every freecam smooths a shake away, and some have
+ * no key for leaning, so that is done to the picture: here at once, and on the PC in photos.
  *
  * [angle] is how far the camera leans, clockwise, in degrees. [x] and [y] move the view right and down, in heights of the
- * shown picture, by at most [room]; the picture is enlarged by as much, so that no edge ever shows.
+ * shown picture, by at most [room]; the picture is enlarged by as much, so that no edge ever shows. [least] is
+ * how much it is always enlarged, so that leaning does not make it grow and shrink.
  */
-data class Pose(val angle: Float = 0f, val x: Float = 0f, val y: Float = 0f, val room: Float = 0f) {
+data class Pose(val angle: Float = 0f, val x: Float = 0f, val y: Float = 0f, val room: Float = 0f, val least: Float = 1f) {
     /** How much a picture of [w] x [h] has to be enlarged to stay filled, given that [allW] x [allH] were filmed. The PC uses the same formula. */
     fun enlarge(w: Double, h: Double, allW: Double, allH: Double): Double {
         val a = Math.toRadians(angle.toDouble()); val cos = abs(cos(a)); val sin = abs(sin(a)); val edge = 2 * room.coerceIn(0f, 0.2f) * h
-        return max(1.0, max((w * cos + h * sin) / (allW - edge), (h * cos + w * sin) / (allH - edge)))
+        return max(max(1f, least).toDouble(), max((w * cos + h * sin) / (allW - edge), (h * cos + w * sin) / (allH - edge)))
     }
 
     /**
@@ -52,6 +53,8 @@ data class Pose(val angle: Float = 0f, val x: Float = 0f, val y: Float = 0f, val
     }
 
     companion object {
+        /** Enlarged by this much, an upright picture stays filled at every angle. The PC zooms the freecam out by as much. */
+        const val STEADY = 1.2f
         /** Width and height of all that is filmed, in heights of the shown picture. */
         fun all(shown: Float, filmed: Float) = if (filmed > shown) filmed.toDouble() to 1.0 else shown.toDouble() to (shown / filmed).toDouble()
     }

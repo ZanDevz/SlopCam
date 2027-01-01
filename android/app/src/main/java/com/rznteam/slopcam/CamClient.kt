@@ -19,6 +19,10 @@ enum class Link { CONNECTING, CONNECTED, UNREACHABLE, REFUSED, OUTDATED }
 /** Keeps the connection to the PC: video and controls over UDP, messages and clips over TCP. Reconnects until closed. */
 class CamClient(
     private val pairing: Pairing,
+    /** Who the PC knows this phone as, or null if it only has the code. */
+    private var identity: Identity?,
+    /** What to call this phone in the PC's list: JSON with name and system. */
+    private val about: () -> ByteArray,
     private val listener: Listener,
     private val settings: () -> ByteArray,
     private val control: (dt: Double) -> ControlState,
@@ -26,6 +30,8 @@ class CamClient(
     /** Called on the network threads. */
     interface Listener {
         fun onLink(link: Link)
+        /** The PC knows this phone from now on. Keep it: the code works only once. */
+        fun onPaired(identity: Identity) = Unit
         fun onVideoFrame(frame: VideoFrame)
         fun onStatus(json: String)
         fun onPing(millis: Int)
@@ -36,6 +42,7 @@ class CamClient(
     }
 
     @Volatile private var open = true
+    private var confirmed = identity != null
     @Volatile private var socket: Socket? = null
     @Volatile private var receiver: VideoReceiver? = null
     private val sendLock = Any()
@@ -57,8 +64,7 @@ class CamClient(
     fun sendSettings() = later(MSG_SETTINGS, settings())
     /** Asks the PC to measure how far this game turns for each step of the mouse. */
     fun calibrate() = later(MSG_CALIBRATE)
-    fun record(on: Boolean) = later(MSG_RECORD, byteArrayOf(if (on) 1 else 0))
-    fun photo() = later(MSG_PHOTO)
+    fun photo(look: PhotoLook) = later(MSG_PHOTO, byteArrayOf(look.ordinal.toByte()))
     fun freecam(how: Int) = later(MSG_FREECAM, byteArrayOf(how.toByte()))
     /** Makes the PC look at the game's picture, so that it can start at once when something is picked. */
     fun trackReady() = later(MSG_TRACK, byteArrayOf(1))
@@ -106,10 +112,17 @@ class CamClient(
         val serverPublic = hello.copyOfRange(HELLO.size + SessionKeys.NONCE_SIZE, hello.size)
         val nonce = ByteArray(SessionKeys.NONCE_SIZE).also(SecureRandom()::nextBytes)
         val own = Ephemeral()
-        val keys = SessionKeys(pairing.key, serverNonce, nonce, serverPublic, own.public, own.agree(serverPublic))
-        s.getOutputStream().write(nonce + own.public + keys.clientProof)
+        val known = identity
+        val id = known?.id ?: ByteArray(Identity.SIZE) // all zero: only the code
+        val keys = SessionKeys(id, known?.key ?: pairing.key, serverNonce, nonce, serverPublic, own.public, own.agree(serverPublic))
+        s.getOutputStream().write(id + nonce + own.public + keys.clientProof)
         val answer = ByteArray(33).also(input::readFully)
-        if (answer[0] != 1.toByte() || !keys.isServerProof(answer.copyOfRange(1, 33))) return Link.REFUSED
+        if (answer[0] != 1.toByte() || !keys.isServerProof(answer.copyOfRange(1, 33))) {
+            // Paired a moment ago, but the connection broke before the PC could write it down? Then the code still works.
+            if (known != null && !confirmed) { identity = null; return Link.UNREACHABLE }
+            return Link.REFUSED
+        }
+        if (known == null) identity = keys.identity.also(listener::onPaired)
 
         val opener = RecordCipher(keys.serverToClient)
         synchronized(sendLock) { sealer = RecordCipher(keys.clientToServer) }
@@ -119,6 +132,7 @@ class CamClient(
             runCatching { udp.receiveBufferSize = 2 * 1024 * 1024 }
             runCatching { udp.trafficClass = 0xB8 } // expedited: routers send this ahead of other traffic
             listener.onLink(Link.CONNECTED)
+            send(MSG_DEVICE, about())
             send(MSG_SETTINGS, settings())
             val threads = listOf(
                 thread(name = "cam-video", priority = Thread.MAX_PRIORITY) { videoLoop(udp, keys, video) },
@@ -129,6 +143,7 @@ class CamClient(
                     val size = input.readInt()
                     if (size !in 17..RecordCipher.MAX_RECORD) throw IOException("Bad record size")
                     handle(opener.open(ByteArray(size).also(input::readFully)))
+                    confirmed = true
                 }
             } catch (_: IOException) { // the PC went away; the caller reconnects
             } finally {
@@ -200,20 +215,22 @@ class CamClient(
     }
 
     companion object {
-        private val HELLO = "SLOP".toByteArray() + 3
+        private val HELLO = "SLOP".toByteArray() + 4
         const val FREECAM_LEAVE = 0
         const val FREECAM_ENTER = 1
-        const val FREECAM_TRUST = 2
+        /** The user switched it on: nudge the camera a little and see. */
+        const val FREECAM_CHECK = 2
+        const val FREECAM_TRUST = 3
         private const val MSG_SETTINGS = 1
         private const val MSG_ALIVE = 2
         private const val MSG_CALIBRATE = 3
-        private const val MSG_RECORD = 4
         private const val MSG_PHOTO = 5
         private const val MSG_FETCH = 6
         private const val MSG_GOT = 7
         private const val MSG_FREECAM = 8
         private const val MSG_USE_TCP = 9
         private const val MSG_TRACK = 10
+        private const val MSG_DEVICE = 11
         private const val CONTROL_PERIOD_NS = 1_000_000_000L / 120
     }
 }

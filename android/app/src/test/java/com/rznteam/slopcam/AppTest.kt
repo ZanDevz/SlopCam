@@ -59,22 +59,22 @@ class AppTest {
             compose.onNodeWithText("Hubungkan").performClick()
             assertEquals(link, prefs.getString("pairing", null))
 
-            compose.onNodeWithText("FOTO").assertExists() // the logo has opened onto the camera
+            compose.onNodeWithText("PHOTO").assertExists() // the logo has opened onto the camera
 
             // Every button is safe while the PC can't be reached.
-            compose.onNodeWithContentDescription("Rekam").performClick()
+            compose.onNodeWithText("Center").performClick()
             compose.onNodeWithText("Nyalakan freecam dulu").assertExists()
-            compose.onNodeWithText("FOTO").performClick()
-            compose.onNodeWithContentDescription("Ambil foto").performClick()
+            compose.onNodeWithText("PHOTO").performClick()
+            compose.onNodeWithContentDescription("Take Photo").performClick()
             scenario.onActivity { it.onKeyDown(KeyEvent.KEYCODE_VOLUME_UP, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_UP)) }
-            compose.onNodeWithContentDescription("Pengaturan").performClick()
-            compose.onNodeWithText("Coba putar 90°").assertExists()
+            compose.onNodeWithContentDescription("Settings").performClick()
+            compose.onNodeWithText("Test Turn 90°").assertExists()
 
             scenario.recreate() // Android restarting the screen keeps the PC
-            compose.onNodeWithText("FOTO").assertExists()
+            compose.onNodeWithText("PHOTO").assertExists()
 
-            compose.onNodeWithContentDescription("Pengaturan").performClick()
-            compose.onNode(hasText("Putuskan PC ini") and hasAnyAncestor(hasScrollAction())).performScrollTo().performClick()
+            compose.onNodeWithContentDescription("Settings").performClick()
+            compose.onNode(hasText("Disconnect PC") and hasAnyAncestor(hasScrollAction())).performScrollTo().performClick()
             compose.onNodeWithText("Buka SlopCam di PC, lalu pindai kodenya").assertExists()
             assertFalse(prefs.contains("pairing"))
         }

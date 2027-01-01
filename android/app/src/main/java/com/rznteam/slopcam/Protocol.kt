@@ -17,11 +17,25 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlin.math.abs
 
+/** How the PC knows this phone again: made by both sides when they were paired. The PC can forget it, and then only a new code helps. */
+class Identity(val id: ByteArray, val key: ByteArray) {
+    override fun toString() = (id + key).joinToString("") { "%02x".format(it) }
+
+    companion object {
+        const val SIZE = 16
+        fun parse(hex: String?): Identity? {
+            if (hex == null || hex.length != 4 * SIZE || hex.any { it.digitToIntOrNull(16) == null }) return null
+            val b = ByteArray(2 * SIZE) { hex.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
+            return Identity(b.copyOf(SIZE), b.copyOfRange(SIZE, 2 * SIZE))
+        }
+    }
+}
+
 /**
- * Key schedule and mutual proof for a session. See docs/PROTOCOL.md. The secret from the QR code proves who is talking;
- * the one-time P-256 keys make every session's traffic unreadable even to somebody who learns that secret later.
+ * Key schedule and mutual proof for a session. See docs/PROTOCOL.md. The secret from the QR code proves who is talking the
+ * first time, and the phone's own key after that; the one-time P-256 keys make every session's traffic unreadable even to somebody who learns that secret later.
  */
-class SessionKeys(pairingKey: ByteArray, serverNonce: ByteArray, clientNonce: ByteArray, serverPublic: ByteArray, clientPublic: ByteArray, shared: ByteArray) {
+class SessionKeys(id: ByteArray, key: ByteArray, serverNonce: ByteArray, clientNonce: ByteArray, serverPublic: ByteArray, clientPublic: ByteArray, shared: ByteArray) {
     val clientProof: ByteArray
     val serverProof: ByteArray
     val serverToClient: ByteArray
@@ -29,17 +43,20 @@ class SessionKeys(pairingKey: ByteArray, serverNonce: ByteArray, clientNonce: By
     val udpUp: ByteArray
     val udpDown: ByteArray
     val sessionId: Int
+    /** Who this phone is from now on, if it was paired just now. */
+    val identity: Identity
 
     init {
-        val said = arrayOf(serverNonce, clientNonce, serverPublic, clientPublic, shared)
-        clientProof = mac(pairingKey, "client", *said)
-        serverProof = mac(pairingKey, "server", *said)
-        val session = mac(pairingKey, "session", *said)
+        val said = arrayOf(id, serverNonce, clientNonce, serverPublic, clientPublic, shared)
+        clientProof = mac(key, "client", *said)
+        serverProof = mac(key, "server", *said)
+        val session = mac(key, "session", *said)
         serverToClient = mac(session, "s2c").copyOf(16)
         clientToServer = mac(session, "c2s").copyOf(16)
         udpUp = mac(session, "udp-up").copyOf(16)
         udpDown = mac(session, "udp-down").copyOf(16)
         sessionId = ByteBuffer.wrap(mac(session, "id")).int
+        identity = Identity(mac(session, "device-id").copyOf(16), mac(session, "device").copyOf(16))
     }
 
     fun isServerProof(proof: ByteArray) = MessageDigest.isEqual(proof, serverProof)
@@ -151,21 +168,22 @@ class UdpCipher(key: ByteArray, private val session: Int) {
 
 /**
  * Everything the phone's controls say right now. Angles and zoom are running totals, so lost packets cost nothing.
- * [pose] is done to the picture and not to the game.
+ * [pose] tells how far the camera leans, which the PC does with the game's own keys if it has them, and how the picture shakes.
+ * [speed] is how fast the camera flies, as a share of the game's own speed.
  */
 data class ControlState(
     val epoch: Int = 0, val flags: Int = 0,
     val yaw: Float = 0f, val pitch: Float = 0f,
     val moveX: Float = 0f, val moveY: Float = 0f, val moveZ: Float = 0f,
-    val zoom: Float = 0f, val pose: Pose = Pose(),
+    val zoom: Float = 0f, val pose: Pose = Pose(), val speed: Float = 1f,
 ) {
     fun bytes(): ByteArray = ByteBuffer.allocate(SIZE)
         .put(epoch.toByte()).putShort(flags.toShort())
         .putFloat(yaw).putFloat(pitch).putFloat(pose.angle).putFloat(moveX).putFloat(moveY).putFloat(moveZ).putFloat(zoom)
-        .putFloat(pose.x).putFloat(pose.y).putFloat(pose.room).array()
+        .putFloat(pose.x).putFloat(pose.y).putFloat(pose.room).putFloat(speed).array()
 
     companion object {
-        const val SIZE = 43
+        const val SIZE = 47
         const val AIM = 1
         const val HOLD_RIGHT = 16
     }

@@ -19,10 +19,17 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +50,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -103,13 +111,6 @@ fun Tool(@DrawableRes icon: Int, label: String, modifier: Modifier = Modifier, o
     }.semantics { selected = on })
 }
 
-/** Works for as long as the finger stays on it. */
-@Composable
-fun HoldTool(@DrawableRes icon: Int, label: String, modifier: Modifier = Modifier, onHold: (Boolean) -> Unit) {
-    var pressed by remember { mutableStateOf(false) }
-    ToolFace(icon, label, pressed, pressed, modifier.holdable(label) { pressed = it; onHold(it) })
-}
-
 @Composable
 private fun ToolFace(icon: Int, label: String, on: Boolean, pressed: Boolean, modifier: Modifier) {
     val fill by animateColorAsState(if (on) Look.Amber else Color.White.copy(alpha = 0.14f), label = "fill")
@@ -133,7 +134,7 @@ fun Modifier.holdable(label: String, onHold: (Boolean) -> Unit): Modifier = this
         }
     }
 
-/** Moves the camera through the scene. The knob stays under the finger and springs back on release. */
+/** Moves or turns the camera. The knob stays under the finger and springs back on release. Up is positive. */
 @Composable
 fun Joystick(label: String, modifier: Modifier = Modifier, size: Dp = 112.dp, onMove: (x: Float, y: Float) -> Unit) {
     val knob = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
@@ -163,37 +164,6 @@ fun Joystick(label: String, modifier: Modifier = Modifier, size: Dp = 112.dp, on
     }.clip(CircleShape).background(Look.Glass).background(Color.White.copy(alpha = 0.10f)).border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape), contentAlignment = Alignment.Center) {
         Box(Modifier.offset { IntOffset(knob.value.x.roundToInt(), knob.value.y.roundToInt()) }
             .size(size * 0.4f).clip(CircleShape).background(Color.White.copy(alpha = 0.92f)))
-    }
-}
-
-/** A steering wheel laid flat: the further from the middle, the tighter the bend. Springs back to straight ahead. */
-@Composable
-fun Steer(label: String, modifier: Modifier = Modifier, width: Dp = 164.dp, onSteer: (Float) -> Unit) {
-    val knob = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-    val steer by rememberUpdatedState(onSteer)
-    Box(modifier.size(width, 52.dp).semantics { contentDescription = label }.pointerInput(Unit) {
-        val reach = (size.width - size.height) / 2f
-        awaitEachGesture {
-            val down = awaitFirstDown()
-            fun turn(x: Float) { val v = ((x - size.width / 2f) / reach).coerceIn(-1f, 1f); scope.launch { knob.snapTo(v * reach) }; steer(v) }
-            down.consume(); turn(down.position.x)
-            try {
-                while (true) {
-                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                    change.consume()
-                    if (!change.pressed) break
-                    turn(change.position.x)
-                }
-            } finally {
-                steer(0f)
-                scope.launch { knob.animateTo(0f, spring(0.8f, 700f)) }
-            }
-        }
-    }.clip(CircleShape).background(Look.Glass).border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape), contentAlignment = Alignment.Center) {
-        Box(Modifier.align(Alignment.CenterStart).padding(start = 12.dp)) { Icon(R.drawable.ic_turn_left, 22.dp, Color.White.copy(alpha = 0.8f)) }
-        Box(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)) { Icon(R.drawable.ic_turn_right, 22.dp, Color.White.copy(alpha = 0.8f)) }
-        Box(Modifier.offset { IntOffset(knob.value.roundToInt(), 0) }.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.92f)))
     }
 }
 
@@ -255,21 +225,44 @@ fun Lift(upLabel: String, downLabel: String, modifier: Modifier = Modifier, onLi
     }
 }
 
-/** White for photos. For video, red, and it turns into a square while recording. */
+/** The button that takes a photo. */
 @Composable
-fun Shutter(photo: Boolean, recording: Boolean, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun Shutter(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val touch = remember { MutableInteractionSource() }
     val pressed by touch.collectIsPressedAsState()
     val haptics = LocalHapticFeedback.current
-    val inner by animateDpAsState(if (recording) 30.dp else 60.dp, spring(0.85f, 500f), label = "size")
-    val corner by animateDpAsState(if (recording) 7.dp else 30.dp, spring(1f, 500f), label = "corner")
-    val colour by animateColorAsState(if (photo) Color.White else Look.Red, label = "colour")
     val scale by animateFloatAsState(if (pressed) 0.9f else 1f, spring(1f, 1400f), label = "press")
     Box(modifier.size(74.dp).border(4.dp, Color.White, CircleShape).clickable(touch, null, role = Role.Button) {
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         onClick()
     }.semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-        Box(Modifier.scale(scale).size(inner).clip(RoundedCornerShape(corner)).background(colour))
+        Box(Modifier.scale(scale).size(60.dp).clip(CircleShape).background(Color.White))
+    }
+}
+
+/** A row of little pictures, each in the colours that the photo would get. */
+@Composable
+fun Looks(chosen: PhotoLook, modifier: Modifier = Modifier, onChoose: (PhotoLook) -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    val row = rememberLazyListState(maxOf(0, chosen.ordinal - 2))
+    LazyRow(modifier, row, contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(PhotoLook.entries) { look ->
+            val on = look == chosen
+            Column(Modifier.width(62.dp).clickable(remember { MutableInteractionSource() }, null, role = Role.RadioButton) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onChoose(look) }
+                .semantics { selected = on }, horizontalAlignment = Alignment.CenterHorizontally) {
+                val paint = remember(look) { ColorFilter.colorMatrix(ColorMatrix(look.forAndroid())) }
+                Canvas(Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)).border(if (on) 2.5.dp else 1.dp, if (on) Look.Amber else Color.White.copy(alpha = 0.3f), RoundedCornerShape(12.dp))) {
+                    val w = size.width; val h = size.height // an evening on the road
+                    drawRect(Color(0xFF6FA8D6), colorFilter = paint)
+                    drawCircle(Color(0xFFF2B45C), w * 0.16f, Offset(w * 0.72f, h * 0.3f), colorFilter = paint)
+                    drawOval(Color(0xFF4F7F43), Offset(-w * 0.3f, h * 0.45f), Size(w * 1.1f, h * 0.6f), colorFilter = paint)
+                    drawRect(Color(0xFF5B5B62), Offset(0f, h * 0.74f), Size(w, h * 0.26f), colorFilter = paint)
+                    drawRoundRect(Color(0xFFC8402F), Offset(w * 0.22f, h * 0.58f), Size(w * 0.52f, h * 0.2f), CornerRadius(w * 0.07f), colorFilter = paint)
+                    for (x in listOf(0.35f, 0.62f)) drawCircle(Color(0xFF1E1E22), w * 0.07f, Offset(w * x, h * 0.79f), colorFilter = paint)
+                }
+                Label(look.title, Modifier.padding(top = 5.dp), if (on) Look.Amber else Color.White.copy(alpha = 0.85f), 10.sp, align = TextAlign.Center, lines = 2)
+            }
+        }
     }
 }
 

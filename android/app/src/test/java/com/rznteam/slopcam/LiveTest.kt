@@ -37,7 +37,7 @@ class LiveTest {
                 override fun discard() = c.close()
             } }
         }, { id, have -> client.fetch(id, have) }, { client.got(it) }, { }, { _, photo -> news += if (photo) "photo saved" else "video saved" })
-        client = CamClient(Pairing(listOf("127.0.0.1"), port.toInt(), key, "PC", ""), object : CamClient.Listener {
+        client = CamClient(Pairing(listOf("127.0.0.1"), port.toInt(), key, "PC", ""), null, { """{"name":"Test","system":"Android 15"}""".toByteArray() }, object : CamClient.Listener {
             override fun onClip(json: String) { news += json; println("CLIP ${System.currentTimeMillis() % 100000} $json"); ClipNews.parse(json)?.let { if (it.stage == "ready") clips.offered(it) } }
             override fun onChunk(id: Long, offset: Long, data: java.nio.ByteBuffer) = clips.chunk(id, offset, data)
             override fun onLink(link: Link) { links += link }
@@ -46,10 +46,10 @@ class LiveTest {
             override fun onPing(millis: Int) { ping = millis }
         }, { """{"shape":"vertical","short":406,"fps":60,"mbps":10,"clipShort":1080,"clipFps":60,"clipQuality":1}""".toByteArray() }) { dt ->
             val o = motion.step(dt, forward)
-            ControlState(1, (if (o.aiming) ControlState.AIM else 0) or ControlState.HOLD_RIGHT, o.yaw, o.pitch, 0f, forward, 0f, o.zoom, o.pose)
+            ControlState(1, (if (o.aiming) ControlState.AIM else 0) or ControlState.HOLD_RIGHT, o.yaw, o.pitch, 0f, forward, 0f, o.zoom, o.pose.copy(angle = o.roll))
         }
         client.start()
-        val limit = System.nanoTime() + 12_000_000_000
+        val limit = System.nanoTime() + 45_000_000_000 // the scan tries one key after another
         while (frames.isEmpty() && System.nanoTime() < limit) Thread.sleep(20)
         assertTrue("connected: $links", Link.CONNECTED in links)
         val first = frames.first()
@@ -58,11 +58,6 @@ class LiveTest {
         while ("\"freecam\":\"on\"" !in status && System.nanoTime() < limit) Thread.sleep(20)
         assertTrue("freecam on: $status", "\"freecam\":\"on\"" in status)
         assertTrue("a stream starts with a key frame", frames.first().isKey)
-
-        client.record(true)
-        val recordingBy = System.nanoTime() + 5_000_000_000
-        while (news.none { "\"recording\"" in it } && System.nanoTime() < recordingBy) Thread.sleep(20)
-        assertTrue("records: $news", news.any { "\"recording\"" in it })
 
         // Swing the phone 90 degrees to the right in one second, at a sensor rate of 400 Hz.
         val from = frames.size; val began = System.nanoTime()
@@ -78,11 +73,10 @@ class LiveTest {
         val lean = 25 * PI / 180 // the phone leans, and stays that way
         motion.onGravity((-9.81 * kotlin.math.sin(lean)).toFloat(), (9.81 * kotlin.math.cos(lean)).toFloat(), 0f)
         Thread.sleep(1500)
-        client.photo()
-        client.record(false)
+        client.photo(PhotoLook.VIVID_WARM)
         val savedBy = System.nanoTime() + 8_000_000_000
-        while (!(news.contains("photo saved") && news.contains("video saved")) && System.nanoTime() < savedBy) Thread.sleep(20)
-        assertTrue("both arrived: $news", news.contains("photo saved") && news.contains("video saved"))
+        while (!news.contains("photo saved") && System.nanoTime() < savedBy) Thread.sleep(20)
+        assertTrue("it arrived: $news", news.contains("photo saved"))
         client.close()
         System.getProperty("slopcam.out")?.let { out -> File(out).outputStream().use { f -> frames.forEach { f.write(it.data) } } }
         println("LIVE ${"%.1f".format(rate)} fps, ping $ping ms, ${first.width}x${first.height}, status $status")
@@ -106,7 +100,7 @@ class LiveTest {
         val motion = MotionEngine().apply { gyroOn = true; gyroGain = 1f; stabilizer = 0f }
         var forward = 0f
         var part = "start"
-        val client = CamClient(Pairing(listOf("127.0.0.1"), port.toInt(), hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray(), "PC", ""), object : CamClient.Listener {
+        val client = CamClient(Pairing(listOf("127.0.0.1"), port.toInt(), hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray(), "PC", ""), null, { ByteArray(2) }, object : CamClient.Listener {
             override fun onLink(link: Link) = Unit
             override fun onVideoFrame(frame: VideoFrame) { frames += System.currentTimeMillis() to frame }
             override fun onStatus(json: String) { if (said.lastOrNull() != json) said += json }
@@ -114,10 +108,10 @@ class LiveTest {
         }, { """{"shape":"vertical","short":1080,"fps":60,"mbps":20,"clipShort":1080,"clipFps":60,"clipQuality":1}""".toByteArray() }) { dt ->
             val o = motion.step(dt, forward)
             path += "${System.currentTimeMillis()} $part ${o.yaw} ${o.pitch} ${o.zoom} ${o.pose.angle}"
-            ControlState(1, (if (o.aiming) ControlState.AIM else 0) or ControlState.HOLD_RIGHT, o.yaw, o.pitch, 0f, forward, 0f, o.zoom, o.pose)
+            ControlState(1, (if (o.aiming) ControlState.AIM else 0) or ControlState.HOLD_RIGHT, o.yaw, o.pitch, 0f, forward, 0f, o.zoom, o.pose.copy(angle = o.roll))
         }
         client.start()
-        val limit = System.nanoTime() + 12_000_000_000
+        val limit = System.nanoTime() + 45_000_000_000 // the scan tries one key after another
         while (frames.isEmpty() && System.nanoTime() < limit) Thread.sleep(20)
         Thread.sleep(500)
         client.freecam(CamClient.FREECAM_ENTER)
@@ -166,7 +160,7 @@ class LiveTest {
         val target = System.getProperty("slopcam.pc")
         assumeTrue("no PC given", target != null && System.getProperty("slopcam.film") == null)
         val links = Collections.synchronizedList(ArrayList<Link>())
-        val client = CamClient(Pairing(listOf("127.0.0.1"), target!!.substringBefore(':').toInt(), ByteArray(16), "PC", ""), object : CamClient.Listener {
+        val client = CamClient(Pairing(listOf("127.0.0.1"), target!!.substringBefore(':').toInt(), ByteArray(16), "PC", ""), null, { ByteArray(0) }, object : CamClient.Listener {
             override fun onLink(link: Link) { links += link }
             override fun onVideoFrame(frame: VideoFrame) = Unit
             override fun onStatus(json: String) = Unit

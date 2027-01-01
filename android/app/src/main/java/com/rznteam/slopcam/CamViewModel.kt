@@ -14,7 +14,6 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -34,13 +33,16 @@ enum class ClipQuality(val short: Int) { SMALL(720), HIGH(1080), BEST(1440) }
 data class Settings(
     val gyro: Float = 1.3f,
     val drag: Float = 1f,
-    val stabilizer: Float = 0.1f,
+    val steady: Boolean = true,
+    val stabilizer: Float = 0.6f,
     val shakeAmount: Float = 0.5f,
+    /** How fast it flies, as shares of the game's own speed: usually, and with Slow on. */
     val speed: Float = 1f,
+    val slowSpeed: Float = 0.25f,
     val holdRight: Boolean = true,
     val invertDrag: Boolean = false,
     val grid: Boolean = false,
-    val followRoll: Boolean = true,
+    val tilt: Boolean = true,
     val shape: Shape = Shape.VERTICAL,
     /** Null: whatever suits this phone. */
     val quality: Quality? = null,
@@ -48,7 +50,11 @@ data class Settings(
 )
 
 enum class PcState { WAITING_FOR_GAME, STARTING, FAILED, NO_FFMPEG, PC_UNSUPPORTED, NOT_FOCUSED, INPUT_OFF, FREECAM_OFF, FREECAM_CHECKING, FREECAM_MISSING, READY }
-enum class Note { SAVED, SAVE_FAILED, RECORD_FAILED, NO_GYRO, NO_TILT, FREECAM_FIRST, HELD_ODDLY, CALIBRATED, CALIBRATION_FAILED, TRACK_LOST }
+/** What the PC is doing to find the freecam: how far it got, from 0 to 1, and the keys it tries at the moment. */
+data class Scan(val step: String = "", val keys: String = "", val part: Float = 0f)
+/** What this game's freecam can do. [keys] switch it on. */
+data class Traits(val keys: String = "", val tilts: Boolean = false, val slows: Boolean = false, val faster: Boolean = false)
+enum class Note { SAVED, SAVE_FAILED, FREECAM_ON, NO_GYRO, NO_TILT, FREECAM_FIRST, HELD_ODDLY, CALIBRATED, CALIBRATION_FAILED, TRACK_LOST }
 /** Keeping something in the middle of the picture. PICKING waits for the finger, FOUND for the PC. */
 enum class Tracking { OFF, PICKING, FOUND, FOLLOWING, SEARCHING }
 /** Where something is on the screen: middle and size, counted from the middle of the picture in heights of it. */
@@ -83,6 +89,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
     var aspect by mutableStateOf(9f / 16f); private set
     var filmed by mutableStateOf(9f / 16f); private set
     var slow by mutableStateOf(false); private set
+    var scan by mutableStateOf(Scan()); private set
+    var traits by mutableStateOf(Traits()); private set
+    /** The colours of the next photo. */
+    var look by mutableStateOf(PhotoLook.entries.find { it.name == prefs.getString("look", null) } ?: PhotoLook.ORIGINAL); private set
     var tracking by mutableStateOf(Tracking.OFF); private set
     /** What the camera follows, or null. Changes with every picture, so read it where it is drawn. */
     var mark by mutableStateOf<Mark?>(null); private set
@@ -94,9 +104,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
     var shake by mutableStateOf(Shake.OFF); private set
     var dolly by mutableStateOf(false); private set
     var zoom by mutableStateOf(1f); private set
-    var recordingSince by mutableLongStateOf(0L); private set
     var lastSaved by mutableStateOf<Uri?>(null); private set
-    /** How much of a finished recording has arrived from the PC, or null. */
+    /** How much of a photo has arrived from the PC, or null. */
     var transfer by mutableStateOf<Float?>(null); private set
     /** A code that came from outside the app. Nothing happens until the user agrees. */
     var offered by mutableStateOf<Pairing?>(null)
@@ -122,7 +131,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
 
     init {
         apply(settings)
-        if (hasGyro) setGyro(true)
+        if (hasGyro && prefs.getBoolean("gyro-on", true)) setGyro(true)
         viewModelScope.launch { while (true) { delay(1000); shownFps = player.takeShownCount() } }
         viewModelScope.launch { while (true) { delay(16); zoom = motion.zoomFactor()
             if (armed && !oddTold && motion.heldOddly()) { oddTold = true; show(Note.HELD_ODDLY, 6000) } } }
@@ -132,7 +141,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
 
     fun pair(p: Pairing) {
         if (client != null && p.link == pairing?.link) return // the scanner can report the same code twice
-        prefs.edit().putString("pairing", p.link).apply()
+        prefs.edit().putString("pairing", p.link).remove("identity").apply()
         disconnect()
         pairing = p
         intro = true
@@ -143,7 +152,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
     fun offer(p: Pairing) { if (p.link != pairing?.link) offered = p }
 
     fun forget() {
-        prefs.edit().remove("pairing").apply()
+        prefs.edit().remove("pairing").remove("identity").apply()
         disconnect()
         pairing = null
     }
@@ -157,19 +166,27 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
         wifiLocks.forEach { it.acquire() }
         listenToSensors(true)
         player.reset()
-        client = CamClient(p, this, ::streamSettings, ::control).also { it.start() }
+        client = CamClient(p, Identity.parse(prefs.getString("identity", null)), ::about, this, ::streamSettings, ::control).also { it.start() }
     }
 
     /** Called when the app leaves the front, so it never controls the PC or uses the battery unseen. */
     fun disconnect() {
         client?.close()
         client = null
-        recordingSince = 0 // the PC keeps recording for a while, in case the user comes right back
         armed = false
-        motion.rollHeld = 0; motion.steer = 0f; moveX = 0f; moveY = 0f; moveZ = 0f
+        motion.stickX = 0f; motion.stickY = 0f; moveX = 0f; moveY = 0f; moveZ = 0f
         tracking = Tracking.OFF; mark = null
         wifiLocks.forEach { it.release() }
         listenToSensors(false)
+    }
+
+    override fun onPaired(identity: Identity) { prefs.edit().putString("identity", identity.toString()).commit() } // the code is used up now, so this must not get lost
+
+    /** Shown in the PC's list of phones, so that its owner knows which one is which. */
+    private fun about(): ByteArray {
+        val app = getApplication<Application>()
+        val name = android.provider.Settings.Global.getString(app.contentResolver, android.provider.Settings.Global.DEVICE_NAME)?.ifBlank { null } ?: android.os.Build.MODEL
+        return JSONObject().put("name", name.take(40)).put("system", "Android ${android.os.Build.VERSION.RELEASE}").toString().toByteArray()
     }
 
     private fun streamSettings(): ByteArray {
@@ -182,15 +199,15 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
     }
 
     private fun control(dt: Double): ControlState {
-        val pace = if (slow) SLOW_WALK else 1f
+        val pace = if (slow) settings.slowSpeed else settings.speed.coerceAtMost(if (traits.faster) FASTEST else 1f)
         val o = motion.step(dt.coerceAtMost(0.1), moveY * pace, moveX * pace)
-        if (Trace.on) Trace.motion(o.yaw, o.pitch, o.pose.angle, spin[0], spin[1], spin[2], up[0], up[1], up[2], if (armed) 1f else 0f, if (o.aiming) 1f else 0f, o.zoom, settings.stabilizer, settings.gyro, o.pose.x * 100, o.pose.y * 100, o.pose.room * 100, shake.ordinal.toFloat(), if (slow) 1f else 0f, if (settings.followRoll) 1f else 0f, motion.steer, if (motion.isFollowing) 1f else 0f)
+        if (Trace.on) Trace.motion(o.yaw, o.pitch, o.roll, spin[0], spin[1], spin[2], up[0], up[1], up[2], if (armed) 1f else 0f, if (o.aiming) 1f else 0f, o.zoom, motion.stabilizer, settings.gyro, o.pose.x * 100, o.pose.y * 100, o.pose.room * 100, shake.ordinal.toFloat(), pace, motion.stickX, motion.stickY, if (gyroOn) 1f else 0f, if (motion.isFollowing) 1f else 0f)
         if (!armed) { pose = Pose(); return ControlState(epoch) }
         pose = o.pose; yawThen = o.yaw; pitchThen = o.pitch
         var flags = 0
         if (o.aiming) flags = flags or ControlState.AIM
         if (holdRight) flags = flags or ControlState.HOLD_RIGHT
-        return ControlState(epoch + o.landings, flags, o.yaw, o.pitch, moveX * pace, moveY * pace, moveZ * pace, o.zoom, o.pose)
+        return ControlState(epoch + o.landings, flags, o.yaw, o.pitch, moveX, moveY, moveZ, o.zoom, o.pose.copy(angle = o.roll), pace)
     }
 
     override fun onLink(link: Link) {
@@ -212,12 +229,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
         val news = ClipNews.parse(json) ?: return
         if (news.stage == "ready") clips.offered(news)
         main.post {
-            if (news.photo) { if (news.stage == "failed") show(Note.SAVE_FAILED); return@post }
-            when (news.stage) {
-                "recording" -> recordingSince = SystemClock.elapsedRealtime() - (news.seconds * 1000).toLong()
-                "saving", "ready" -> recordingSince = 0
-                "failed" -> { recordingSince = 0; show(Note.RECORD_FAILED, 5000) }
-            }
+            if (news.photo && news.stage == "failed") show(Note.SAVE_FAILED)
         }
     }
     override fun onTrack(box: Box) {
@@ -244,7 +256,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
             }
         main.post {
             pc = state
-            if (newLink) { newLink = false; if (s.optString("recording") == "off") recordingSince = 0 }
+            newLink = false
+            scan = Scan(s.optString("scanStep"), s.optString("scanKey"), s.optDouble("scanPart", 0.0).toFloat().coerceIn(0f, 1f))
+            traits = Traits(s.optString("toggle"), s.optBoolean("tilts"), s.optBoolean("slows"), s.optBoolean("faster"))
+            motion.leansItself = traits.tilts
             val on = state == PcState.READY
             if (s.optString("freecam") != "on") freshFreecam = true
             val track = s.optString("track")
@@ -260,14 +275,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
             if (!on && !follows) tracking = Tracking.OFF
             if (tracking < Tracking.FOUND) mark = null
             if (on && !armed) {
-                if (freshFreecam) { motion.reset(); oddTold = false } else motion.resume(yawThen, pitchThen)
+                if (freshFreecam) { motion.reset(); oddTold = false; show(Note.FREECAM_ON, 4500) } else motion.resume(yawThen, pitchThen)
                 freshFreecam = false
                 epoch++
             }
             s.optDouble("shown", 0.0).toFloat().let { if (it in 0.2f..5f && abs(it - aspect) > 0.002f) { aspect = it; motion.shown = it } }
             motion.zoomedOnPc(s.optDouble("zoomShift", 0.0))
             armed = on
-            if (!on) { motion.rollHeld = 0; motion.steer = 0f; moveX = 0f; moveY = 0f; moveZ = 0f }
+            if (!on) { motion.stickX = 0f; motion.stickY = 0f; moveX = 0f; moveY = 0f; moveZ = 0f }
             calibrated = s.optBoolean("calibrated")
             val running = s.optString("calibration") == "running"
             if (calibrating && !running) show(if (s.optString("calibration") == "done") Note.CALIBRATED else Note.CALIBRATION_FAILED, 4000)
@@ -284,27 +299,33 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
     }
 
     fun toggleGyro() { if (!hasGyro) show(Note.NO_GYRO, 4000) else setGyro(!gyroOn) }
-    private fun setGyro(on: Boolean) { gyroOn = on; motion.gyroOn = on; if (on) motion.straightAhead() }
+    private fun setGyro(on: Boolean) {
+        gyroOn = on; motion.gyroOn = on
+        if (on) motion.straightAhead()
+        prefs.edit().putBoolean("gyro-on", on).apply()
+        apply(settings)
+    }
     fun chooseShake(kind: Shake) { shake = kind; motion.shake = kind }
     fun toggleDolly() { dolly = !dolly; motion.dolly = dolly }
-    fun toggleTilt() { if (!device.tilt) show(Note.NO_TILT, 4000) else change(settings.copy(followRoll = !settings.followRoll)) }
-    fun straighten() { if (!blocked()) { motion.level() } }
+    fun toggleStabilizer() = change(settings.copy(steady = !settings.steady))
+    fun choose(next: PhotoLook) { look = next; prefs.edit().putString("look", next.name).apply() }
     fun enterFreecam() { client?.freecam(CamClient.FREECAM_ENTER) }
+    /** The user switched it on by hand: the PC nudges the camera a little to see whether that is so. */
+    fun checkFreecam() { client?.freecam(CamClient.FREECAM_CHECK) }
+    fun cancelScan() { client?.freecam(CamClient.FREECAM_LEAVE) }
     fun trustFreecam() { client?.freecam(CamClient.FREECAM_TRUST) }
     fun toggleFreecam() { if (armed) client?.freecam(CamClient.FREECAM_LEAVE) else enterFreecam() }
     fun hit() { if (!blocked()) motion.hit() }
     fun center() { if (!blocked()) motion.center() }
-    fun move(x: Float, y: Float) { if (x == 0f && y == 0f) { moveX = 0f; moveY = 0f } else if (!blocked()) { moveX = x * settings.speed; moveY = y * settings.speed } }
-    fun lift(z: Float) { if (z == 0f) moveZ = 0f else if (!blocked()) moveZ = z * settings.speed }
+    fun move(x: Float, y: Float) { if (x == 0f && y == 0f) { moveX = 0f; moveY = 0f } else if (!blocked()) { moveX = x; moveY = y } }
+    fun lift(z: Float) { if (z == 0f) moveZ = 0f else if (!blocked()) moveZ = z }
     fun zoomTo(factor: Float) { if (!blocked()) motion.zoomTo(factor) }
     fun zoomBy(factor: Float) { if (!blocked()) motion.zoomBy(factor) }
     fun calibrate() { client?.calibrate() }
-    /** A tilt button: 1 clockwise, -1 the other way, 0 let go. */
-    fun tilt(direction: Int) { motion.rollHeld = if (direction == 0 || blocked()) 0 else direction }
-    /** Walks slowly, for calm shots. Turning is as quick as ever. */
+    /** Flies slowly, like Shift in the freecam. Turning is as quick as ever. */
     fun toggleSlow() { slow = !slow }
-    /** The steering control, from -1 (left) to 1 (right). */
-    fun steer(x: Float) { motion.steer = if (x == 0f || blocked()) 0f else x }
+    /** The joystick that turns the camera: 1 is right and up. */
+    fun turn(x: Float, y: Float) { val free = (x != 0f || y != 0f) && !blocked(); motion.stickX = if (free) x else 0f; motion.stickY = if (free) y else 0f }
 
     fun toggleTracking() {
         if (tracking != Tracking.OFF) { client?.trackStop(); if (tracking < Tracking.FOLLOWING) tracking = Tracking.OFF; return } // the PC says when it has let go
@@ -322,19 +343,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
     }
 
     /** Finger movement in fractions of the picture's height, or its speed per second once [released]. */
-    fun look(dx: Float, dy: Float, released: Boolean) {
+    fun drag(dx: Float, dy: Float, released: Boolean) {
         if (!armed) { if (!released) blocked(); return }
         // Like pushing the picture around: it follows the finger, so the camera turns the other way.
         val degrees = 62f * settings.drag / zoom.coerceAtLeast(1f) * if (settings.invertDrag) 1 else -1
         if (released) motion.release(dx * degrees, -dy * degrees) else motion.drag(dx * degrees, -dy * degrees)
     }
 
-    fun shutter() {
-        if (recordingSince != 0L) { client?.record(false); recordingSince = 0; return }
-        if (blocked()) return
-        if (photoMode) client?.photo()
-        else { recordingSince = SystemClock.elapsedRealtime(); client?.record(true) } // the PC corrects the time once it runs
-    }
+    fun shutter() { if (photoMode && !blocked()) client?.photo(look) }
 
     private fun onSaved(uri: Uri?) { main.post { if (uri != null) lastSaved = uri; show(if (uri != null) Note.SAVED else Note.SAVE_FAILED, if (uri != null) 2200 else 5000) } }
 
@@ -355,27 +371,28 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
 
     private fun apply(s: Settings) {
         motion.gyroGain = s.gyro
-        motion.stabilizer = s.stabilizer
+        motion.stabilizer = if (s.steady) s.stabilizer else 0f
         motion.shakeAmount = s.shakeAmount
+        motion.stickGain = s.drag
         holdRight = s.holdRight
-        motion.followRoll = s.followRoll && device.tilt
+        motion.followRoll = s.tilt && device.tilt && (gyroOn || !hasGyro) // without a gyro, gravity alone is enough for this
     }
 
     private inline fun <reified T : Enum<T>> saved(name: String, otherwise: T) = prefs.getString(name, null)?.let { n -> enumValues<T>().find { it.name == n } } ?: otherwise
 
     private fun load() = Settings().let { d ->
         Settings(
-            prefs.getFloat("gyro", d.gyro), prefs.getFloat("drag", d.drag), prefs.getFloat("stabilizer", d.stabilizer),
-            prefs.getFloat("shake", d.shakeAmount), prefs.getFloat("speed", d.speed), prefs.getBoolean("right", d.holdRight),
-            prefs.getBoolean("invert", d.invertDrag), prefs.getBoolean("grid", d.grid), prefs.getBoolean("lean", d.followRoll),
+            prefs.getFloat("gyro", d.gyro), prefs.getFloat("drag", d.drag), prefs.getBoolean("steady", d.steady), prefs.getFloat("steadiness", d.stabilizer), // "stabilizer" was far too weak until 2.1
+            prefs.getFloat("shake", d.shakeAmount).coerceAtMost(1f), prefs.getFloat("speed", d.speed), prefs.getFloat("slow", d.slowSpeed), prefs.getBoolean("right", d.holdRight),
+            prefs.getBoolean("invert", d.invertDrag), prefs.getBoolean("grid", d.grid), prefs.getBoolean("lean", d.tilt),
             saved("shape", d.shape), Quality.entries.find { it.name == prefs.getString("quality", null) }, saved("clip", d.clip),
         )
     }
 
     private fun save(s: Settings) = prefs.edit()
-        .putFloat("gyro", s.gyro).putFloat("drag", s.drag).putFloat("stabilizer", s.stabilizer)
-        .putFloat("shake", s.shakeAmount).putFloat("speed", s.speed).putBoolean("right", s.holdRight)
-        .putBoolean("invert", s.invertDrag).putBoolean("grid", s.grid).putBoolean("lean", s.followRoll) // "tilt" was switched off by accident in 2.0
+        .putFloat("gyro", s.gyro).putFloat("drag", s.drag).putBoolean("steady", s.steady).putFloat("steadiness", s.stabilizer)
+        .putFloat("shake", s.shakeAmount).putFloat("speed", s.speed).putFloat("slow", s.slowSpeed).putBoolean("right", s.holdRight)
+        .putBoolean("invert", s.invertDrag).putBoolean("grid", s.grid).putBoolean("lean", s.tilt) // "tilt" was switched off by accident in 2.0
         .putString("shape", s.shape.name).putString("quality", s.quality?.name).putString("clip", s.clip.name).apply()
 
     // Sensors
@@ -413,7 +430,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
             .forEach { sensors.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_FASTEST, handler) }
     }
 
-    private companion object { const val SLOW_WALK = 0.35f }
+    companion object { const val FASTEST = 4f }
 
     override fun onCleared() {
         disconnect()

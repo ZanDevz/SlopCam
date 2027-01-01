@@ -2,6 +2,7 @@ package com.rznteam.slopcam
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -21,10 +22,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.safeDrawing
@@ -33,9 +36,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,26 +55,25 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
-import kotlin.math.PI
-import kotlin.math.sin
 
 /** Everything the camera screen shows. */
 data class CamUi(
     val link: Link, val pc: PcState, val pcName: String, val fps: Int, val ping: Int, val aspect: Float,
     val device: Device, val gyroOn: Boolean, val shake: Shake, val dolly: Boolean, val zoom: Float,
-    val photoMode: Boolean, val recordingSince: Long, val thumbnail: Bitmap?, val note: Note?, val calibrating: Boolean, val transfer: Float?, val settings: Settings,
+    val photoMode: Boolean, val thumbnail: Bitmap?, val note: Note?, val calibrating: Boolean, val transfer: Float?, val settings: Settings,
     /** Width by height of all that was filmed; [aspect] is the part in the middle that shows. */
     val filmed: Float = aspect, val slow: Boolean = false, val tracking: Tracking = Tracking.OFF,
+    val scan: Scan = Scan(), val traits: Traits = Traits(), val look: PhotoLook = PhotoLook.ORIGINAL,
 )
 
 /** Everything it can do. */
@@ -85,13 +85,14 @@ interface CamActions {
     fun toggleDolly()
     fun toggleFreecam()
     fun trustFreecam()
-    fun toggleTilt()
-    fun straighten()
+    fun checkFreecam()
+    fun cancelScan()
+    fun toggleStabilizer()
+    fun choose(look: PhotoLook)
     fun nextShape()
     fun toggleGrid()
-    fun tilt(direction: Int)
     fun toggleSlow()
-    fun steer(x: Float)
+    fun turn(x: Float, y: Float)
     fun toggleTracking()
     fun pick(x: Float, y: Float, w: Float, h: Float)
     fun move(x: Float, y: Float)
@@ -111,12 +112,14 @@ private val ControlsHeight = 230.dp
 
 /** Always upright, like filming for a phone screen: the picture on top, the controls under the thumb. */
 @Composable
-fun CameraScreen(ui: CamUi, act: CamActions, trayOpen: Boolean = false, wheelOpen: Boolean = false, mark: () -> Mark? = { null }, video: @Composable (Modifier) -> Unit) {
+fun CameraScreen(ui: CamUi, act: CamActions, trayOpen: Boolean = false, wheelOpen: Boolean = false, looksOpen: Boolean = false, mark: () -> Mark? = { null }, video: @Composable (Modifier) -> Unit) {
     val ready = ui.link == Link.CONNECTED && ui.pc != PcState.WAITING_FOR_GAME // otherwise there is nothing to fly through yet
     val armed = ui.pc == PcState.READY && ui.link == Link.CONNECTED // locked until the freecam is on
     val dim by animateFloatAsState(if (armed) 1f else 0.4f, label = "locked")
     var tray by remember { mutableStateOf(trayOpen) }
     var wheel by remember { mutableStateOf(wheelOpen) }
+    var looks by remember { mutableStateOf(looksOpen) }
+    val choosing = looks && ui.photoMode
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         val height = minOf(maxHeight, maxWidth / ui.aspect)
         val inset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
@@ -136,32 +139,36 @@ fun CameraScreen(ui: CamUi, act: CamActions, trayOpen: Boolean = false, wheelOpe
                 if (picking) Picker(stringResource(R.string.track_pick), picture, act::pick) else if (ui.tracking != Tracking.OFF) TrackMark(picture, mark)
             }
         }
-        Box(Modifier.safeTop().height(TopBar).fillMaxWidth().padding(horizontal = 12.dp)) {
-            LivePill(ui, Modifier.align(Alignment.CenterStart))
-            Timer(ui, Modifier.align(Alignment.Center))
-            Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) { ShapeButton(ui, act); SettingsButton(act) }
+        Row(Modifier.safeTop().height(TopBar).fillMaxWidth().padding(horizontal = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            LivePill(ui, Modifier)
+            GyroSwitch(ui, Modifier, act::toggleGyro)
+            Row(verticalAlignment = Alignment.CenterVertically) { ShapeButton(ui, act); SettingsButton(act) }
         }
         Message(ui, act)
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
             if (ready) {
-                AnimatedVisibility(!tray, enter = fadeIn(), exit = fadeOut()) {
+                AnimatedVisibility(!tray && !choosing, enter = fadeIn(), exit = fadeOut()) {
                     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp), Arrangement.SpaceBetween, Alignment.Bottom) {
-                        val free = ui.tracking < Tracking.FOLLOWING // otherwise the PC steers
-                        Steer(stringResource(R.string.steer), Modifier.alpha(if (free) dim else 0.4f), onSteer = act::steer)
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            RoundButton(R.drawable.ic_track, stringResource(if (ui.tracking == Tracking.OFF) R.string.track else R.string.track_stop), Modifier.alpha(dim), ui.tracking != Tracking.OFF, act::toggleTracking)
+                        if (ui.photoMode) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            LastShot(ui, act, Modifier)
+                            RoundButton(R.drawable.ic_filters, stringResource(R.string.filters), Modifier.padding(start = 1.dp), ui.look != PhotoLook.ORIGINAL) { looks = true }
+                        } else Spacer(Modifier)
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            RoundButton(R.drawable.ic_track, stringResource(R.string.track), Modifier.alpha(dim), ui.tracking != Tracking.OFF, act::toggleTracking)
                             Lift(stringResource(R.string.rise), stringResource(R.string.sink), Modifier.alpha(dim), act::lift)
                         }
                     }
                 }
                 AnimatedVisibility(tray, enter = fadeIn(spring(1f, 700f)) + slideInVertically(spring(1f, 500f)) { it / 4 },
                     exit = fadeOut(spring(1f, 900f)) + slideOutVertically(spring(1f, 700f)) { it / 4 }) { Tray(ui, act) }
+                AnimatedVisibility(choosing && !tray, enter = fadeIn(spring(1f, 700f)) + slideInVertically(spring(1f, 500f)) { it / 4 },
+                    exit = fadeOut(spring(1f, 900f)) + slideOutVertically(spring(1f, 700f)) { it / 4 }) { Looks(ui.look, Modifier.fillMaxWidth().padding(bottom = 10.dp).background(Color(0x8C000000)).padding(vertical = 8.dp), act::choose) }
                 Box(Modifier.fillMaxWidth().padding(bottom = 10.dp), contentAlignment = Alignment.BottomCenter) {
                     if (!wheel) {
-                        RoundButton(if (ui.gyroOn) R.drawable.ic_gyro else R.drawable.ic_hand, stringResource(if (ui.gyroOn) R.string.gyro_on else R.string.gyro_off),
-                            Modifier.align(Alignment.BottomStart).padding(start = 12.dp).alpha(if (ui.device.gyro) 1f else 0.4f), ui.gyroOn, act::toggleGyro)
+                        if (choosing) RoundButton(R.drawable.ic_filters, stringResource(R.string.filters), Modifier.align(Alignment.BottomStart).padding(start = 12.dp), true) { looks = false }
+                        else RoundButton(R.drawable.ic_slow, stringResource(R.string.slow), Modifier.align(Alignment.BottomStart).padding(start = 12.dp), ui.slow, act::toggleSlow)
                         RoundButton(R.drawable.ic_effects, stringResource(R.string.tools), Modifier.align(Alignment.BottomEnd).padding(end = 12.dp),
-                            tray || ui.shake != Shake.OFF || ui.dolly || ui.slow) { tray = !tray }
+                            tray || ui.shake != Shake.OFF || ui.dolly) { tray = !tray; looks = false }
                     }
                     ZoomControl(ui.zoom, stringResource(R.string.zoom), open = wheelOpen, onOpen = { wheel = it }, onZoom = act::zoomTo)
                 }
@@ -174,34 +181,48 @@ fun CameraScreen(ui: CamUi, act: CamActions, trayOpen: Boolean = false, wheelOpe
     }
 }
 
-/**
- * Video: last shot, joystick, record button. Photo: last shot, shutter in the middle, joystick on the right.
- * Shutter and joystick trade places when the mode changes.
- */
+/** One joystick for each thumb: the left one flies, the right one turns the camera. Between them what the mode is about. */
 @Composable
 private fun Controls(ui: CamUi, act: CamActions, dim: Float) {
-    val swap by animateFloatAsState(if (ui.photoMode) 1f else 0f, spring(0.9f, 320f), label = "mode")
-    BoxWithConstraints(Modifier.fillMaxWidth().height(124.dp), contentAlignment = Alignment.CenterStart) {
-        val middle = maxWidth / 2
-        val side = maxWidth - maxOf(maxWidth * 0.155f, 54.dp)
-        fun at(x: Dp, half: Dp) = Modifier.offset { IntOffset((x - half).roundToPx(), 0) }
-        LastShot(ui, act, at(maxWidth - side, 26.dp))
-        Joystick(stringResource(R.string.move), at(lerp(middle, side, swap), 56.dp).graphicsLayer {
-            val s = 1 - 0.18f * swap - 0.25f * sin(PI.toFloat() * swap.coerceIn(0f, 1f))
-            scaleX = s; scaleY = s; alpha = dim
-        }, onMove = act::move)
-        Shutter(ui.photoMode, ui.recordingSince != 0L, stringResource(if (ui.photoMode) R.string.take_photo else if (ui.recordingSince != 0L) R.string.stop else R.string.record),
-            at(lerp(side, middle, swap), 37.dp).alpha(if (ui.recordingSince != 0L) 1f else dim), act::shutter)
+    BoxWithConstraints(Modifier.fillMaxWidth().height(126.dp)) {
+        val size = minOf(104.dp, (maxWidth - 74.dp - 40.dp) / 2)
+        val turning = if (ui.tracking < Tracking.FOLLOWING) dim else 0.4f // otherwise the PC turns it
+        Stick(stringResource(R.string.move), size, Modifier.align(Alignment.CenterStart).padding(start = 14.dp).alpha(dim), act::move)
+        Stick(stringResource(R.string.look), size, Modifier.align(Alignment.CenterEnd).padding(end = 14.dp).alpha(turning), act::turn)
+        if (ui.photoMode) Shutter(stringResource(R.string.take_photo), Modifier.align(Alignment.Center).alpha(dim), act::shutter)
+        else Tool(R.drawable.ic_center, stringResource(R.string.center), Modifier.align(Alignment.Center).width(74.dp).alpha(turning), onClick = act::center)
+    }
+}
+
+@Composable
+private fun Stick(name: String, size: Dp, modifier: Modifier, onMove: (Float, Float) -> Unit) = Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+    Joystick(name, size = size, onMove = onMove)
+    Label(name, Modifier.padding(top = 3.dp), Color.White.copy(alpha = 0.7f), 11.sp, lines = 1)
+}
+
+/** Whether moving the phone turns and tilts the camera. */
+@Composable
+private fun GyroSwitch(ui: CamUi, modifier: Modifier, onClick: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    val fill by animateColorAsState(if (ui.gyroOn) Look.Amber else Look.Glass, label = "gyro")
+    val ink = if (ui.gyroOn) Color.Black else Color.White
+    Box(modifier.height(44.dp).clip(CircleShape).clickable(role = Role.Switch) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick() }.semantics { selected = ui.gyroOn }
+        .alpha(if (ui.device.gyro) 1f else 0.4f), contentAlignment = Alignment.Center) {
+        Row(Modifier.clip(CircleShape).background(fill).padding(start = 8.dp, end = 11.dp, top = 5.dp, bottom = 5.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+            Icon(R.drawable.ic_gyro, 18.dp, ink)
+            Label(stringResource(if (ui.gyroOn) R.string.gyro_on else R.string.gyro_off), color = ink, size = 12.sp, weight = FontWeight.SemiBold, lines = 1)
+        }
     }
 }
 
 @Composable
 private fun RoundButton(icon: Int, label: String, modifier: Modifier, on: Boolean, onClick: () -> Unit) {
     val haptics = LocalHapticFeedback.current
-    Box(modifier.size(46.dp).clip(CircleShape).background(if (on) Look.Amber else Look.Glass)
+    Box(modifier.size(50.dp).clip(CircleShape).background(if (on) Look.Amber else Look.Glass)
         .clickable(role = Role.Button) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick() }
-        .semantics { contentDescription = label; selected = on }, contentAlignment = Alignment.Center) {
-        Icon(icon, 24.dp, if (on) Color.Black else Color.White)
+        .clearAndSetSemantics { contentDescription = label; role = Role.Button; selected = on; onClick { onClick(); true } }, contentAlignment = Alignment.Center) {
+        val ink = if (on) Color.Black else Color.White
+        Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(icon, 21.dp, ink); Label(label, color = ink, size = 9.5.sp, lines = 1) }
     }
 }
 
@@ -219,19 +240,12 @@ private fun Tray(ui: CamUi, act: CamActions) = Column(Modifier.padding(horizonta
     }
     Row(Modifier.padding(top = 6.dp)) {
         val w = Modifier.weight(1f)
-        Tool(R.drawable.ic_center, stringResource(R.string.center), w, onClick = act::center)
+        if (ui.photoMode) Tool(R.drawable.ic_center, stringResource(R.string.center), w, onClick = act::center)
         Tool(R.drawable.ic_hit, stringResource(R.string.hit), w, onClick = act::hit)
         Tool(R.drawable.ic_dolly, stringResource(R.string.dolly), w, ui.dolly, act::toggleDolly)
+        Tool(R.drawable.ic_stabilizer, stringResource(R.string.stabilizer), w, ui.settings.steady, act::toggleStabilizer)
         Tool(R.drawable.ic_grid, stringResource(R.string.grid), w, ui.settings.grid, act::toggleGrid)
         Tool(R.drawable.ic_freecam, stringResource(R.string.freecam), w, ui.pc == PcState.READY, act::toggleFreecam)
-    }
-    Row {
-        val w = Modifier.weight(1f)
-        Tool(R.drawable.ic_tilt, stringResource(R.string.follow_tilt), w.alpha(if (ui.device.tilt) 1f else 0.4f), ui.settings.followRoll && ui.device.tilt, act::toggleTilt)
-        HoldTool(R.drawable.ic_roll_left, stringResource(R.string.roll_left), w) { act.tilt(if (it) -1 else 0) }
-        HoldTool(R.drawable.ic_roll_right, stringResource(R.string.roll_right), w) { act.tilt(if (it) 1 else 0) }
-        Tool(R.drawable.ic_level, stringResource(R.string.level), w, onClick = act::straighten)
-        Tool(R.drawable.ic_slow, stringResource(R.string.slow), w, ui.slow, act::toggleSlow)
     }
 }
 
@@ -252,7 +266,7 @@ private fun BoxScope.Message(ui: CamUi, act: CamActions) {
         ui.calibrating -> R.string.msg_calibrating
         ui.pc == PcState.INPUT_OFF -> R.string.msg_input_off
         ui.pc == PcState.NOT_FOCUSED -> R.string.msg_not_focused
-        ui.pc == PcState.FREECAM_CHECKING -> R.string.msg_freecam_checking
+        ui.pc == PcState.FREECAM_CHECKING -> if (ui.scan.step == "keys") R.string.msg_scan_keys else if (ui.scan.step == "features") R.string.msg_scan_features else R.string.msg_scan_look
         ui.pc == PcState.FREECAM_MISSING -> R.string.msg_freecam_missing
         ui.pc == PcState.FREECAM_OFF -> R.string.msg_freecam_off
         ui.tracking == Tracking.PICKING -> R.string.msg_track_pick
@@ -262,7 +276,7 @@ private fun BoxScope.Message(ui: CamUi, act: CamActions) {
     val note = when (ui.note) {
         Note.SAVED -> R.string.note_saved
         Note.SAVE_FAILED -> R.string.note_save_failed
-        Note.RECORD_FAILED -> R.string.note_record_failed
+        Note.FREECAM_ON -> if (ui.traits.tilts) R.string.note_freecam_on else R.string.note_freecam_on_picture
         Note.NO_GYRO -> R.string.note_no_gyro
         Note.NO_TILT -> R.string.note_no_tilt
         Note.HELD_ODDLY -> R.string.note_held_oddly
@@ -279,11 +293,21 @@ private fun BoxScope.Message(ui: CamUi, act: CamActions) {
     Column(Modifier.align(Alignment.TopCenter).safeTop().padding(top = TopBar + 12.dp, start = 24.dp, end = 24.dp).widthIn(max = 340.dp)
         .clip(RoundedCornerShape(18.dp)).background(Color(0xCC1C1C1E)).padding(horizontal = 18.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
+        if (hint == null && connected && ui.pc == PcState.FREECAM_CHECKING) Label(stringResource(R.string.processing), Modifier.padding(bottom = 4.dp), Look.Amber, 15.sp, FontWeight.SemiBold)
+        if (ui.note == Note.FREECAM_ON) Features(ui.traits)
         Label(stringResource(shown, ui.pcName), size = 14.sp, align = TextAlign.Center)
+        if (hint == null && connected && ui.pc == PcState.FREECAM_CHECKING) {
+            val part by animateFloatAsState(ui.scan.part, spring(1f, 60f), label = "scan")
+            Box(Modifier.padding(top = 12.dp).width(220.dp).height(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.18f))) {
+                Box(Modifier.fillMaxWidth(part.coerceIn(0.03f, 1f)).fillMaxHeight().clip(CircleShape).background(Look.Amber))
+            }
+            if (ui.scan.keys.isNotEmpty()) Label(ui.scan.keys, Modifier.padding(top = 8.dp), size = 17.sp, weight = FontWeight.SemiBold, lines = 1)
+            Quiet(stringResource(R.string.scan_cancel), act::cancelScan)
+        }
         if (hint == null && offer) {
-            Pill(stringResource(R.string.freecam_enter), act::toggleFreecam)
-            if (ui.pc == PcState.FREECAM_MISSING) Label(stringResource(R.string.freecam_trust), Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = act::trustFreecam)
-                .padding(horizontal = 14.dp, vertical = 10.dp), Color.White, 14.sp)
+            Pill(stringResource(if (ui.pc == PcState.FREECAM_MISSING) R.string.freecam_again else R.string.freecam_enter), act::toggleFreecam)
+            Quiet(stringResource(R.string.freecam_check), act::checkFreecam)
+            if (ui.pc == PcState.FREECAM_MISSING) Quiet(stringResource(R.string.freecam_trust), act::trustFreecam)
         }
         if (hint == null && !connected && ui.link != Link.CONNECTING) {
             Label(stringResource(R.string.scan_again), Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = act::scanAgain)
@@ -291,6 +315,23 @@ private fun BoxScope.Message(ui: CamUi, act: CamActions) {
         }
     }
 }
+
+/** What this game's freecam can do, as the scan found out. */
+@Composable
+private fun Features(traits: Traits) {
+    Label(if (traits.keys.isEmpty()) "Freecam On" else "Freecam On · ${traits.keys}", size = 15.sp, weight = FontWeight.SemiBold, lines = 1)
+    Row(Modifier.padding(vertical = 8.dp), Arrangement.spacedBy(6.dp)) {
+        listOf(R.string.tilt to traits.tilts, R.string.slow to true, R.string.fast to traits.faster).forEach { (name, has) ->
+            Label((if (has) "✓ " else "✕ ") + stringResource(name), Modifier.clip(CircleShape).background(if (has) Look.Green.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.12f))
+                .padding(horizontal = 10.dp, vertical = 5.dp), if (has) Color.White else Look.Quiet, 13.sp, lines = 1)
+        }
+    }
+}
+
+/** A second choice: only words. */
+@Composable
+private fun Quiet(text: String, onClick: () -> Unit) = Label(text, Modifier.padding(top = 2.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick)
+    .padding(horizontal = 14.dp, vertical = 11.dp), Color.White, 14.sp, align = TextAlign.Center)
 
 @Composable
 private fun Pill(text: String, onClick: () -> Unit) = Label(text, Modifier.padding(top = 10.dp).clip(CircleShape).background(Look.Amber)
@@ -316,20 +357,9 @@ private fun LivePill(ui: CamUi, modifier: Modifier) {
 }
 
 @Composable
-private fun Timer(ui: CamUi, modifier: Modifier) {
-    if (ui.photoMode && ui.recordingSince == 0L) return
-    var now by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
-    LaunchedEffect(ui.recordingSince) { while (ui.recordingSince != 0L) { now = android.os.SystemClock.elapsedRealtime(); delay(200) } }
-    val s = if (ui.recordingSince == 0L) 0 else ((now - ui.recordingSince).coerceAtLeast(0) / 1000).toInt()
-    Label("%02d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60),
-        modifier.clip(RoundedCornerShape(5.dp)).background(if (ui.recordingSince != 0L) Look.Red else Look.Glass).padding(horizontal = 8.dp, vertical = 4.dp),
-        size = 15.sp, lines = 1)
-}
-
-@Composable
-private fun Modes(ui: CamUi, act: CamActions) = listOf(false to R.string.mode_video, true to R.string.mode_photo).forEach { (photo, name) ->
+private fun Modes(ui: CamUi, act: CamActions) = listOf(false to R.string.mode_live, true to R.string.mode_photo).forEach { (photo, name) ->
     val on = ui.photoMode == photo
-    Label(stringResource(name), Modifier.clip(CircleShape).clickable(enabled = ui.recordingSince == 0L, role = Role.Tab) { act.setPhotoMode(photo) }
+    Label(stringResource(name), Modifier.clip(CircleShape).clickable(role = Role.Tab) { act.setPhotoMode(photo) }
         .padding(horizontal = 10.dp, vertical = 8.dp), if (on) Look.Amber else Color.White, 13.sp, if (on) FontWeight.SemiBold else FontWeight.Medium, lines = 1)
 }
 

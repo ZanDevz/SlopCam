@@ -3,6 +3,8 @@ package com.rznteam.slopcam
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
 import android.graphics.SurfaceTexture
 import android.net.Uri
 import android.os.Bundle
@@ -58,9 +60,9 @@ class MainActivity : ComponentActivity() {
     /** The phone's own camera app can also read the code and open it here. */
     private fun open(intent: Intent?) { intent?.dataString?.let(Pairing::parse)?.let(vm::offer) }
 
-    /** The volume keys work as a shutter, like on other cameras. */
+    /** The volume keys work as a shutter for photos, like on other cameras. */
     override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
-        if (vm.pairing == null || (code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN)) return super.onKeyDown(code, event)
+        if (vm.pairing == null || !vm.photoMode || (code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN)) return super.onKeyDown(code, event)
         if (event.repeatCount == 0) vm.shutter()
         return true
     }
@@ -70,7 +72,7 @@ class MainActivity : ComponentActivity() {
         var settingsOpen by remember { mutableStateOf(false) }
         val thumbnail by thumbnailOf(vm.lastSaved)
         val ui = CamUi(vm.link, vm.pc, vm.pairing?.name ?: "PC", vm.shownFps, vm.ping, vm.aspect, vm.device, vm.gyroOn, vm.shake, vm.dolly,
-            vm.zoom, vm.photoMode, vm.recordingSince, thumbnail, vm.note, vm.calibrating, vm.transfer, vm.settings, vm.filmed, vm.slow, vm.tracking)
+            vm.zoom, vm.photoMode, thumbnail, vm.note, vm.calibrating, vm.transfer, vm.settings, vm.filmed, vm.slow, vm.tracking, vm.scan, vm.traits, vm.look)
         val actions = remember {
             object : CamActions {
                 override fun toggleGyro() = vm.toggleGyro()
@@ -80,18 +82,19 @@ class MainActivity : ComponentActivity() {
                 override fun toggleDolly() = vm.toggleDolly()
                 override fun toggleFreecam() = vm.toggleFreecam()
                 override fun trustFreecam() = vm.trustFreecam()
-                override fun toggleTilt() = vm.toggleTilt()
-                override fun straighten() = vm.straighten()
+                override fun checkFreecam() = vm.checkFreecam()
+                override fun cancelScan() = vm.cancelScan()
+                override fun toggleStabilizer() = vm.toggleStabilizer()
+                override fun choose(look: PhotoLook) = vm.choose(look)
                 override fun nextShape() = vm.change(vm.settings.copy(shape = Shape.entries[(vm.settings.shape.ordinal + 1) % Shape.entries.size]))
                 override fun toggleGrid() = vm.change(vm.settings.copy(grid = !vm.settings.grid))
-                override fun tilt(direction: Int) = vm.tilt(direction)
                 override fun toggleSlow() = vm.toggleSlow()
-                override fun steer(x: Float) = vm.steer(x)
+                override fun turn(x: Float, y: Float) = vm.turn(x, y)
                 override fun toggleTracking() = vm.toggleTracking()
                 override fun pick(x: Float, y: Float, w: Float, h: Float) = vm.pick(x, y, w, h)
                 override fun move(x: Float, y: Float) = vm.move(x, y)
                 override fun lift(z: Float) = vm.lift(z)
-                override fun look(dx: Float, dy: Float, released: Boolean) = vm.look(dx, dy, released)
+                override fun look(dx: Float, dy: Float, released: Boolean) = vm.drag(dx, dy, released)
                 override fun zoomTo(factor: Float) = vm.zoomTo(factor)
                 override fun zoomBy(factor: Float) = vm.zoomBy(factor)
                 override fun setPhotoMode(photo: Boolean) { vm.photoMode = photo }
@@ -101,6 +104,8 @@ class MainActivity : ComponentActivity() {
                 override fun scanAgain() = vm.forget()
             }
         }
+        val colours = if (vm.photoMode && vm.look != PhotoLook.ORIGINAL) vm.look else null
+        val paint = remember(colours) { colours?.let { look -> Paint().apply { colorFilter = ColorMatrixColorFilter(look.forAndroid()) } } }
         CameraScreen(ui, actions, mark = { vm.mark }) { modifier ->
             AndroidView({ context ->
                 // Unlike a SurfaceView, this one can lean.
@@ -113,10 +118,10 @@ class MainActivity : ComponentActivity() {
                         override fun onSurfaceTextureUpdated(t: SurfaceTexture) = vm.pose.applyTo(v, vm.aspect)
                     }
                 }
-            }, modifier)
+            }, modifier, update = { it.setLayerPaint(paint) })
         }
         if (vm.intro) Intro { vm.intro = false }
-        if (settingsOpen) SettingsSheet(vm.settings, vm.device, vm.calibrated, vm::change, { settingsOpen = false; vm.calibrate() }, { vm.motion.turnBy(90.0) },
+        if (settingsOpen) SettingsSheet(vm.settings, vm.device, if (vm.pc == PcState.READY) vm.traits else Traits(faster = true), vm.calibrated, vm::change, { settingsOpen = false; vm.calibrate() }, { vm.motion.turnBy(90.0) },
             { settingsOpen = false; vm.forget() }, { settingsOpen = false })
     }
 

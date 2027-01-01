@@ -45,31 +45,35 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsSheet(s: Settings, device: Device, calibrated: Boolean, onChange: (Settings) -> Unit, onCalibrate: () -> Unit, onTurn: () -> Unit, onForget: () -> Unit, onClose: () -> Unit) {
+fun SettingsSheet(s: Settings, device: Device, traits: Traits, calibrated: Boolean, onChange: (Settings) -> Unit, onCalibrate: () -> Unit, onTurn: () -> Unit, onForget: () -> Unit, onClose: () -> Unit) {
     ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
         containerColor = Look.Raised, scrimColor = Color.Black.copy(alpha = 0.3f)) {
-        SettingsContent(s, device, calibrated, onChange, onCalibrate, onTurn, onForget)
+        SettingsContent(s, device, traits, calibrated, onChange, onCalibrate, onTurn, onForget)
     }
 }
 
 @Composable
-fun SettingsContent(s: Settings, device: Device, calibrated: Boolean, onChange: (Settings) -> Unit, onCalibrate: () -> Unit, onTurn: () -> Unit, onForget: () -> Unit) {
+fun SettingsContent(s: Settings, device: Device, traits: Traits, calibrated: Boolean, onChange: (Settings) -> Unit, onCalibrate: () -> Unit, onTurn: () -> Unit, onForget: () -> Unit) {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Heading(stringResource(R.string.set_match))
-        Label(stringResource(if (calibrated) R.string.set_match_done else R.string.set_match_hint), color = if (calibrated) Look.Green else Look.Quiet, size = 13.sp)
-        Action(stringResource(R.string.set_calibrate), Look.Amber, onCalibrate)
-        Action(stringResource(R.string.set_turn), Color.White, onTurn)
-
         Heading(stringResource(R.string.set_motion))
         if (device.gyro) Amount(stringResource(R.string.set_gyro), s.gyro, 0.2f..4f, times(s.gyro)) { onChange(s.copy(gyro = it)) }
         else Label(stringResource(R.string.note_no_gyro), color = Look.Red, size = 13.sp)
         Amount(stringResource(R.string.set_drag), s.drag, 0.2f..4f, times(s.drag)) { onChange(s.copy(drag = it)) }
-        Amount(stringResource(R.string.set_stabilizer), s.stabilizer, 0f..1f, percent(s.stabilizer)) { onChange(s.copy(stabilizer = it)) }
-        Amount(stringResource(R.string.set_shake), s.shakeAmount, 0.1f..1.5f, percent(s.shakeAmount)) { onChange(s.copy(shakeAmount = it)) }
-        Amount(stringResource(R.string.set_speed), s.speed, 0.2f..1f, percent(s.speed)) { onChange(s.copy(speed = it)) }
-        if (device.tilt) Toggle(stringResource(R.string.follow_tilt), stringResource(R.string.follow_tilt_hint), s.followRoll) { onChange(s.copy(followRoll = it)) }
+        val fastest = if (traits.faster) CamViewModel.FASTEST else 1f
+        Amount(stringResource(R.string.set_speed), s.speed.coerceAtMost(fastest), 0.25f..fastest, percent(s.speed.coerceAtMost(fastest))) { onChange(s.copy(speed = it)) }
+        if (!traits.faster) Label(stringResource(R.string.set_speed_hint), color = Look.Quiet, size = 13.sp)
+        Amount(stringResource(R.string.set_slow), s.slowSpeed, 0.05f..0.8f, percent(s.slowSpeed)) { onChange(s.copy(slowSpeed = it)) }
+        Toggle(stringResource(R.string.stabilizer), stringResource(R.string.stabilizer_hint), s.steady) { onChange(s.copy(steady = it)) }
+        if (s.steady) Amount(stringResource(R.string.set_stabilizer), s.stabilizer, 0.2f..1f, percent(s.stabilizer)) { onChange(s.copy(stabilizer = it)) }
+        Amount(stringResource(R.string.set_shake), s.shakeAmount, 0.1f..1f, percent(s.shakeAmount)) { onChange(s.copy(shakeAmount = it)) }
+        if (device.tilt) Toggle(stringResource(R.string.tilt), stringResource(R.string.tilt_hint), s.tilt) { onChange(s.copy(tilt = it)) }
         Toggle(stringResource(R.string.set_right), stringResource(R.string.set_right_hint), s.holdRight) { onChange(s.copy(holdRight = it)) }
         Toggle(stringResource(R.string.set_invert), null, s.invertDrag) { onChange(s.copy(invertDrag = it)) }
+
+        Heading(stringResource(R.string.set_match))
+        Label(stringResource(if (calibrated) R.string.set_match_done else R.string.set_match_hint), color = if (calibrated) Look.Green else Look.Quiet, size = 13.sp)
+        Action(stringResource(R.string.set_calibrate), Look.Amber, onCalibrate)
+        Action(stringResource(R.string.set_turn), Color.White, onTurn)
 
         Heading(stringResource(R.string.set_video))
         Choice(stringResource(R.string.set_shape), Shape.entries, s.shape, { stringResource(SHAPES[it.ordinal]) }) { onChange(s.copy(shape = it)) }
@@ -81,7 +85,6 @@ fun SettingsContent(s: Settings, device: Device, calibrated: Boolean, onChange: 
         }
         Label(stringResource(if (refused) R.string.quality_refused else R.string.set_video_hint), color = if (refused) Look.Red else Look.Quiet, size = 13.sp)
         Choice(stringResource(R.string.set_clip), ClipQuality.entries, s.clip, { stringResource(CLIPS[it.ordinal]) }) { onChange(s.copy(clip = it)) }
-        Label(stringResource(R.string.set_clip_hint), color = Look.Quiet, size = 13.sp)
 
         Heading("PC")
         Action(stringResource(R.string.set_forget), Look.Red, onForget)
