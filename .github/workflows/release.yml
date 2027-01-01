@@ -1,0 +1,45 @@
+# A tag such as v2.6.0 makes a release page with the PC program and the unsigned iPhone app, both built here from this code.
+# The Android app is not among them: its signing key never leaves its owner's computer.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    uses: ./.github/workflows/ios.yml
+  pc:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet publish pc/SlopCam.App -c Release -r win-x64 --self-contained --nologo -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SlopCam-PC
+          path: out/SlopCam.exe
+          if-no-files-found: error
+  publish:
+    needs: [ios, pc]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd files
+          { cat ../docs/RELEASE.md; echo; echo '```'; sha256sum SlopCam.exe SlopCam-unsigned.ipa; echo '```'; } > ../notes.md
+          gh release create "$GITHUB_REF_NAME" SlopCam.exe SlopCam-unsigned.ipa --title "SlopCam ${GITHUB_REF_NAME#v}" --notes-file ../notes.md
