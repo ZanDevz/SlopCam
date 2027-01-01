@@ -16,6 +16,7 @@ public sealed class WalkKeeper
     const double Spring = 2 * Math.PI * 1.5; // how quickly the freecam gets to its speed
     const double Ahead = 0.2, Smooth = 0.12; // seconds: what the spring holds back, and how long to listen for how fast somebody walks
     const double Enough = 0.6; // of a press; less would only go to and fro
+    const double Back = 1.1;
     const double Farthest = 14; // studs; what is still missing beyond that is given up, or it would go on long after everybody stopped
 
     readonly record struct Way(double Right, double Up, double Ahead)
@@ -48,6 +49,7 @@ public sealed class WalkKeeper
     Way _missing, _walks, _added; // what the camera is short of; how fast the phone goes, smoothed; what came since the last step
     Way _speed, _gains; // the camera's own, along its own directions: studs a second, and how that changes
     double _up, _lean;
+    (int Right, int Up, int Ahead) _last; // the way each key went last
 
     /// <summary>The phone went this many metres.</summary>
     /// <param name="lag">How far the phone has turned to the right of where the game's camera looks by now, in degrees.</param>
@@ -85,9 +87,15 @@ public sealed class WalkKeeper
         var way = (_missing + _walks * Ahead).ToCamera(_up, _lean) - Coming;
         double most = Math.Max(Math.Abs(way.Right), Math.Max(Math.Abs(way.Up), Math.Abs(way.Ahead)));
         bool slow = slowPress < press && most < 3 * slowPress;
-        double one = (slow ? slowPress : press) * Enough;
-        int Way(double by) => Math.Abs(by) < one ? 0 : Math.Sign(by);
-        return (Way(way.Right), Way(way.Up), Way(way.Ahead), slow);
+        double one = slow ? slowPress : press;
+        // Back again only if that is sure to be nearer, or it would rock to and fro where a press goes far.
+        int Way(double by, ref int last)
+        {
+            int to = Math.Sign(by);
+            if (Math.Abs(by) < one * (to == -last ? Back : Enough)) return 0;
+            return last = to;
+        }
+        return (Way(way.Right, ref _last.Right), Way(way.Up, ref _last.Up), Way(way.Ahead, ref _last.Ahead), slow);
     }
 
     /// <summary>A joystick flies the camera now. How fast somebody walks meanwhile, along the camera's directions, in studs a second.</summary>

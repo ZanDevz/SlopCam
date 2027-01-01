@@ -100,6 +100,7 @@ public sealed class FreecamGate(GameWindow game, WindowsInputSink sink)
             (_known, _knownWindow) = (found, game.Handle);
         }
         Traits = _known;
+        Trace.Write($"freecam found: {_known}; {Saw}");
         Set(game.Focused ? FreecamState.On : FreecamState.Off);
     }
 

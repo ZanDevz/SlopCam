@@ -408,6 +408,7 @@ public sealed class CamServer : IAsyncDisposable
         catch (Exception e) when (e is OperationCanceledException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
         if (found != null) { Tuning = found; Calibrated?.Invoke(found); }
         _calibration = found != null ? "done" : "failed";
+        Trace.Write($"measured: {found?.ToString() ?? "nothing"} at {Meter.Rate:0} fps");
         return found;
     }
 

@@ -243,6 +243,8 @@ public sealed class GameScan(Func<Shot?> look, IInputSink sink, Func<double>? cl
         double? left = Far(here, Look());
         Log += $" slow {left:0.000}";
         if (seen) t = t with { SlowBy = Back(left) ? 1 : 0.25 };
+        // Too far from everything to tell. One that leans with C and Z comes from Roblox's own, where Shift slows it down.
+        else if (t.TiltRate != 0) t = t with { SlowBy = 0.25 };
         part(0.6);
         if (seen) // or a change could not be told, and it would be left flying fast
         {
