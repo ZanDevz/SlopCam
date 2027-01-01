@@ -7,12 +7,12 @@ namespace SlopCam.Tests;
 /// <summary>Somebody walks through a room with the phone, and a freecam built like Roblox's own goes the same way.</summary>
 public class WalkTests(ITestOutputHelper output)
 {
-    sealed class Game : IInputSink
+    sealed class Game(double looks = 20) : IInputSink
     {
         public readonly HashSet<Key> Down = [];
-        double _goalYaw, _goalPitch = 20, _yawSpeed, _pitchSpeed;
+        double _goalYaw, _goalPitch = looks, _yawSpeed, _pitchSpeed;
         readonly double[] _v = new double[3], _a = new double[3];
-        public double Yaw, Pitch = 20, East, Up, North, Flies = 1, Fps = 60, Roughest;
+        public double Yaw, Pitch = looks, East, Up, North, Flies = 1, Fps = 60, Roughest, Stiff = 1.5, Shifted = 0.25;
         public void MoveMouse(int dx, int dy) { _goalYaw += dx / 2.67 * 60 / Fps; _goalPitch -= dy / 2.67 * 0.75 * 60 / Fps; }
         public void Wheel(int units) { }
         public void RightButton(bool down) { }
@@ -20,7 +20,7 @@ public class WalkTests(ITestOutputHelper output)
         int Dir(Key a, Key b) => (Down.Contains(a) ? 1 : 0) - (Down.Contains(b) ? 1 : 0);
         public void Frame()
         {
-            double dt = 1 / Fps, w = 2 * Math.PI, f = 3 * Math.PI;
+            double dt = 1 / Fps, w = 2 * Math.PI, f = 2 * Math.PI * Stiff;
             for (int i = 0; i < 8; i++)
             {
                 double h = dt / 8;
@@ -29,7 +29,7 @@ public class WalkTests(ITestOutputHelper output)
                 if (Math.Abs(Pitch) > 90) { double end = Math.Clamp(Pitch, -90, 90); _goalPitch -= Pitch - end; Pitch = end; } // what goes beyond is lost
             }
             Flies = Math.Clamp(Flies + 0.75 * dt * Dir(Core.Key.Up, Core.Key.Down), 0.01, 4);
-            double speed = 64 * Flies * (Down.Contains(Core.Key.Shift) ? 0.25 : 1);
+            double speed = 64 * Flies * (Down.Contains(Core.Key.Shift) ? Shifted : 1);
             double[] goal = [Dir(Core.Key.D, Core.Key.A) * speed, Dir(Core.Key.E, Core.Key.Q) * speed, Dir(Core.Key.W, Core.Key.S) * speed];
             for (int i = 0; i < 3; i++)
             {
@@ -49,14 +49,13 @@ public class WalkTests(ITestOutputHelper output)
     sealed record Look(double East, double Up, double North, double Yaw, double Pitch);
 
     /// <summary>Plays a walk, in metres and degrees, and gives how far off the camera was: on average, at most, and at the end, in metres.</summary>
-    (double Mean, double Most, double End) Play(Game game, Func<double, Look> walk, double seconds, GameTraits traits, double late = 0.25)
+    (double Mean, double Most, double End) Play(Game game, Func<double, Look> walk, double seconds, GameTraits traits, double late = 0.25, double wait = 4)
     {
         var map = new InputMapper(game) { Traits = traits, Fps = game.Fps };
         double side = 0, up = 0, ahead = 0, keys = 0, frame = 0, sum = 0, most = 0, off = 0;
         int n = 0;
         var was = walk(0);
         double startEast = 0, startUp = 0, startNorth = 0;
-        const double wait = 4;
         for (double t = -wait; t < seconds + 2; t += 0.008)
         {
             var now = walk(Math.Clamp(t, 0, seconds));
@@ -126,5 +125,46 @@ public class WalkTests(ITestOutputHelper output)
         var (mean, _, end) = Play(game, t => new(0, 0, 2 * Ease(t / 2.5), 0, 0), 3, new GameTraits());
         output.WriteLine($"{mean * 100:0} cm, {end * 100:0} at the end");
         Assert.InRange(end, 0, 0.4);
+    }
+
+    /// <summary>In one game Shift kept the camera from moving at all, and with it held, nobody got anywhere.</summary>
+    [Fact]
+    public void Gets_there_where_shift_holds_the_camera_and_the_spring_is_soft()
+    {
+        var game = new Game(-15) { Shifted = 0, Stiff = 0.6 };
+        var (_, _, end) = Play(game, t => new(0, -0.6 * Ease(t / 1.5), 2 * Ease(t / 2.5), 0, 0), 4, new GameTraits(null, 90, LevelBy.DoubleTap) { FlyStiff = 0.6 }, wait: 8);
+        output.WriteLine($"{end * 100:0} cm off at the end");
+        Assert.InRange(end, 0, 0.4);
+    }
+
+    /// <summary>The keys go where the camera looks, so flying ahead with the camera a little down must not end in the ground.</summary>
+    [Theory]
+    [InlineData(-25, 0, 1)]
+    [InlineData(-25, 0, 0.5f)]
+    [InlineData(20, 0, 0.25f)]
+    [InlineData(-60, 0, 1)]
+    [InlineData(-15, 40, 1)]
+    public void Flies_level_wherever_the_camera_looks(double looks, double lean, float speed)
+    {
+        var game = new Game();
+        var map = new InputMapper(game) { Traits = Own };
+        double keys = 0, frame = 0, time = 0;
+        void Run(double seconds, float push)
+        {
+            for (double end = time + seconds; time < end; time += 0.008)
+            {
+                map.Apply(new() { Epoch = 1, Flags = ControlFlags.Aim, Pitch = (float)looks + 10, Roll = (float)lean, MoveY = push, Speed = speed });
+                map.Glide(0.008);
+                if (time >= keys) { map.Tick(); keys += 0.033; }
+                while (frame <= time) { game.Frame(); frame += 1 / game.Fps; }
+            }
+        }
+        Run(4, 0);
+        double up = game.Up, north = game.North;
+        Run(4, 1);
+        Run(1, 0);
+        output.WriteLine($"looks {game.Pitch:0}: {game.North - north:0} studs ahead, {game.Up - up:0.0} up");
+        if (lean == 0) Assert.InRange(Math.Abs(game.Up - up) / (game.North - north), 0, 0.06); // this game does not lean
+        Assert.InRange(game.North - north, 64 * 4 * speed * 0.55, 64 * 4 * speed * 1.2);
     }
 }

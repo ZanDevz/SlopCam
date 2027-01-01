@@ -75,7 +75,9 @@ public sealed class ClipStudio(VideoPipeline video, string folder) : IAsyncDispo
             var clip = Add(false);
             Changed?.Invoke(clip);
             var s = video.Settings;
-            var picture = VideoPipeline.Picture.Of(source, s.Shape, s.ClipShort, true, Room);
+            // Ultra follows the PC: no more pixels than the game has, or the phone gets large files of nothing. 1440 is as sharp as a phone shows.
+            int own = Math.Min(VideoPipeline.Picture.Of(source, s.Shape, 2160, false).ShownWidth, VideoPipeline.Picture.Of(source, s.Shape, 2160, false).ShownHeight);
+            var picture = VideoPipeline.Picture.Of(source, s.Shape, s.ClipQuality == 3 ? Math.Clamp(own, 1440, 2160) : s.ClipShort, true, Room);
             try
             {
                 lock (_poseGate) { _track = new(); _track.Add(Now, _pose); }
@@ -101,9 +103,9 @@ public sealed class ClipStudio(VideoPipeline video, string folder) : IAsyncDispo
 
     static string Arguments(string encoder, string input, int width, int height, VideoSettings s, string path, string movie)
     {
-        int cq = s.ClipQuality switch { 0 => 26, 1 => 21, _ => 17 };
+        int cq = s.ClipQuality switch { 0 => 26, 1 => 21, 2 => 17, _ => 15 };
         // A ceiling for scenes full of detail: about 25, 50 and 90 Mbit/s for 1080p at 60 fps.
-        int most = (int)Math.Clamp((double)width * height * s.ClipFps * (s.ClipQuality switch { 0 => 0.2, 1 => 0.4, _ => 0.72 }) / 1e6, 6, 200);
+        int most = (int)Math.Clamp((double)width * height * s.ClipFps * (s.ClipQuality switch { 0 => 0.2, 1 => 0.4, 2 => 0.72, _ => 0.9 }) / 1e6, 6, 200);
         var quality = encoder switch
         {
             "h264_nvenc" => $"-preset p5 -tune hq -rc vbr -cq {cq} -b:v 0 -maxrate {most}M -bufsize {most * 2}M -spatial-aq 1",
@@ -239,12 +241,12 @@ public sealed class ClipStudio(VideoPipeline video, string folder) : IAsyncDispo
 
     /// <summary>
     /// An upright piece of a game window is small, and a phone would stretch it until it looks soft. So it gets there large
-    /// already, by a finer method, and a little sharper, which also makes up for what turning it level took away.
+    /// already, by a finer method, and sharper before and after that, each point only as far as its surroundings bear it.
     /// </summary>
     static string Finish(int w, int h)
     {
         double times = Math.Clamp(1440.0 / Math.Min(w, h), 1, 2);
-        return $"scale={(int)(w * times) & ~1}:{(int)(h * times) & ~1}:flags=lanczos,unsharp=5:5:0.7:5:5:0";
+        return $"cas=0.6,scale={(int)(w * times) & ~1}:{(int)(h * times) & ~1}:flags=lanczos,cas=0.5";
     }
 
     /// <summary>How much neighbouring points differ. Only for comparing pictures of the same view.</summary>
@@ -285,7 +287,7 @@ public sealed class ClipStudio(VideoPipeline video, string folder) : IAsyncDispo
         try
         {
             using var jpeg = Process.Start(new ProcessStartInfo(ffmpeg,
-                $"-hide_banner -loglevel error -f rawvideo -pixel_format bgra -video_size {shownW}x{shownH} -i pipe:0 -frames:v 1 -vf \"{Finish(shownW, shownH)}\" -q:v 2 -pix_fmt yuvj444p -f mjpeg -y \"{clip.Path}\"")
+                $"-hide_banner -loglevel error -f rawvideo -pixel_format bgra -video_size {shownW}x{shownH} -i pipe:0 -frames:v 1 -vf \"{Finish(shownW, shownH)}\" -q:v {(video.Settings.ClipQuality == 3 ? 1 : 2)} -qmin 1 -pix_fmt yuvj444p -f mjpeg -y \"{clip.Path}\"")
                 { RedirectStandardInput = true, UseShellExecute = false, CreateNoWindow = true })!;
             await jpeg.StandardInput.BaseStream.WriteAsync(leaned);
             jpeg.StandardInput.Close();

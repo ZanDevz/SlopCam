@@ -3,18 +3,19 @@ import SwiftUI
 
 enum VideoShape: String, Codable, CaseIterable { case vertical, horizontal, square, auto }
 enum Quality: String, Codable, CaseIterable {
-    case auto, saver, balanced, sharp
+    case auto, saver, balanced, sharp, ultra
     /// Every iPhone that runs iOS 16 decodes 1080p at 60 fps; only a hot or saving one is better off with less.
     var stream: (short: Int, fps: Int, mbps: Int) {
         switch self {
         case .saver: (540, 30, 8)
         case .balanced: (720, 60, 16)
         case .sharp: (1080, 60, 30)
+        case .ultra: (1440, 60, 50) // as sharp as the PC draws it; never chosen by itself
         case .auto: ProcessInfo.processInfo.isLowPowerModeEnabled ? Self.saver.stream : ProcessInfo.processInfo.physicalMemory < 3_500_000_000 ? Self.balanced.stream : Self.sharp.stream
         }
     }
 }
-enum ClipQuality: Int, Codable, CaseIterable { case small, high, best; var short: Int { [720, 1080, 1440][rawValue] } }
+enum ClipQuality: Int, Codable, CaseIterable { case small, high, best, ultra; var short: Int { [720, 1080, 1440, 2160][rawValue] } }
 
 /// What the user tuned. Saved between runs.
 struct Settings: Codable, Equatable {
@@ -465,7 +466,7 @@ final class CamModel: ObservableObject {
         let right = settings.holdRight
         input.update { $0.holdRight = right }
         let live = settings.quality.stream
-        streamSettings = Data(#"{"shape":"\#(settings.shape.rawValue)","short":\#(live.short),"fps":\#(live.fps),"mbps":\#(live.mbps),"clipShort":\#(settings.clip.short),"clipFps":60,"clipQuality":\#(settings.clip.rawValue)}"#.utf8)
+        streamSettings = Data(#"{"shape":"\#(settings.shape.rawValue)","short":\#(live.short),"fps":\#(live.fps),"mbps":\#(live.mbps),"clipShort":\#(settings.clip.short),"clipFps":60,"clipQuality":\#(settings.clip.rawValue),"large":\#(settings.quality == .ultra || settings.clip == .ultra)}"#.utf8)
         settingsBox?.value = streamSettings
     }
 

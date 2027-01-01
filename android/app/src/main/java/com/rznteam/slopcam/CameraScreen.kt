@@ -88,7 +88,7 @@ data class CamUi(
 )
 
 /** How far the camera goes for each metre walked, one tap after the other. */
-val WalkScales = listOf(1f, 1.5f, 2f, 3f, 5f)
+val WalkScales = listOf(1f, 1.5f, 2f, 3f, 5f, 10f, 20f)
 
 /** Everything it can do. */
 interface CamActions {

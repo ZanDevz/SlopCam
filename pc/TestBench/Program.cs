@@ -49,6 +49,24 @@ static class Program
             File.WriteAllText(into, DryTrack.Run(int.Parse(which), args.ElementAtOrDefault(3)));
             return 0;
         }
+        // --shape REPORT: whether a window takes the phone's shape and gets its own back. Moves no mouse.
+        if (args is ["--shape", var shapes])
+            form.Shown += async (_, _) =>
+            {
+                var game = new GameWindow([Process.GetCurrentProcess().ProcessName]);
+                var lines = new List<string>();
+                async Task Say(string what) { await Task.Delay(400); lines.Add($"{what}: {game.ClientArea()} shaped {game.Shaped}"); }
+                form.WindowState = FormWindowState.Normal; form.FormBorderStyle = FormBorderStyle.Sizable; form.SetBounds(300, 200, 1480, 966);
+                game.Refresh();
+                await Say("before");
+                lines.Add($"enlarged {game.Enlarge(9 / 16.0 * 1.12, 9 / 16.0)}"); await Say("upright");
+                lines.Add($"again {game.Enlarge(9 / 16.0 * 1.12, 9 / 16.0)}"); await Say("upright");
+                game.PutBack(); await Say("back");
+                game.Enlarge(9 / 16.0, 9 / 16.0); form.Left += 90; await Say("moved by the user"); game.PutBack(); await Say("stays");
+                form.WindowState = FormWindowState.Maximized; await Say("maximized"); lines.Add($"enlarged {game.Enlarge(0.63, 9 / 16.0)}");
+                File.WriteAllLines(shapes, lines);
+                form.Close();
+            };
         // Hosts the server for the Android project's live test, then reports what the "game" received.
         if (args is ["--serve", var port, var key, var seconds, var result])
             form.Shown += async (_, _) =>

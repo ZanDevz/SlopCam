@@ -31,7 +31,7 @@ import kotlin.math.exp
 import kotlin.math.sqrt
 
 enum class Shape { VERTICAL, HORIZONTAL, SQUARE, AUTO }
-enum class ClipQuality(val short: Int) { SMALL(720), HIGH(1080), BEST(1440) }
+enum class ClipQuality(val short: Int) { SMALL(720), HIGH(1080), BEST(1440), ULTRA(2160) }
 
 /** What the user tuned. Saved between runs. */
 data class Settings(
@@ -218,6 +218,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
         return JSONObject()
             .put("shape", settings.shape.name.lowercase()).put("short", live.short).put("fps", live.fps).put("mbps", live.mbps)
             .put("clipShort", settings.clip.short).put("clipFps", if (device.tier == Tier.LOW) 30 else 60).put("clipQuality", settings.clip.ordinal)
+            .put("large", live == Quality.ULTRA || settings.clip == ClipQuality.ULTRA) // the PC makes the game's window as large as it can
             .toString().toByteArray()
     }
 

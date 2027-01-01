@@ -42,7 +42,9 @@ public sealed class GameForm : Form
     public bool Springy;
     // Games differ in what their freecam is switched on with and what it can do.
     public Keys Toggle = Keys.P;
-    public bool HidesPointer = true, Tilts = true, DoubleTapLevels = true, ShiftSlows = true, ArrowsSpeedUp = true;
+    public bool HidesPointer = true, Tilts = true, DoubleTapLevels = true, ShiftSlows = true, ShiftStops, ArrowsSpeedUp = true;
+    /// <summary>How stiff turning is, in swings a second; the newest freecam lets everybody set it.</summary>
+    public double Stiff = 1;
     /// <summary>A letter that opens a menu, which covers everything and takes the mouse.</summary>
     public Keys MenuKey = Keys.None;
     bool _menu;
@@ -222,7 +224,7 @@ public sealed class GameForm : Form
             _pitchGoal -= _turnY / 2.67 * 0.75 * share;
             for (double left = dt / 1000; left > 0; left -= 0.002)
             {
-                const double w = 2 * Math.PI;
+                double w = 2 * Math.PI * Stiff;
                 double h = Math.Min(left, 0.002);
                 _yawSpeed += (w * w * (_yawGoal - _yaw) - 2 * w * _yawSpeed) * h; _yaw += _yawSpeed * h;
                 _pitchSpeed += (w * w * (_pitchGoal - _pitch) - 2 * w * _pitchSpeed) * h; _pitch += _pitchSpeed * h;
@@ -249,7 +251,7 @@ public sealed class GameForm : Form
             Roll += _rollSpeed * Math.Min(left, 0.002);
         }
         if (ArrowsSpeedUp && FreecamOn) _flies = Math.Clamp(_flies + 0.75 * dt / 1000 * Dir(Keys.Up, Keys.Down), 0.01, 4);
-        double speed = (Down.Contains(Keys.ShiftKey) && ShiftSlows ? 4 : 16) * _flies, blend = 1 - Math.Exp(-dt / 180);
+        double speed = (Down.Contains(Keys.ShiftKey) ? ShiftStops ? 0 : ShiftSlows ? 4 : 16 : 16) * _flies, blend = 1 - Math.Exp(-dt / 180);
         double r = _yaw * Math.PI / 180, f = Dir(Keys.W, Keys.S), s = Dir(Keys.D, Keys.A);
         _vx += ((Math.Sin(r) * f + Math.Cos(r) * s) * speed - _vx) * blend;
         _vz += ((Math.Cos(r) * f - Math.Sin(r) * s) * speed - _vz) * blend;

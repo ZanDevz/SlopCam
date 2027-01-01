@@ -11,9 +11,9 @@
 *Tampilan aplikasi Android. Gambar di dalamnya dari game contoh milik proyek ini. Lihat juga [pencarian freecam](docs/images/scan.png), [bentuk kotak](docs/images/square.png), [horizontal](docs/images/horizontal.png), dan [pengaturan](docs/images/settings.png).*
 
 - Aplikasi sungguhan di PC dan HP, tanpa browser dan tanpa HTTPS
-- **Scan dulu, baru freecam**: SlopCam mencoba tombol yang biasa dipakai game (Shift+P, Shift+Z, Shift+X, dan lainnya), lalu mengecek apakah freecam-nya bisa miring dan terbang lebih cepat. Freecam-nya kamu nyalakan sendiri? Tekan **Sudah menyala**, dan SlopCam memeriksanya dengan menggoyang kamera sedikit
+- **Scan dulu, baru freecam**: SlopCam mencoba tombol yang biasa dipakai game (Shift+P, Shift+Z, Shift+X, dan lainnya), lalu mengecek apakah freecam-nya bisa miring, terbang lebih cepat atau pelan, dan seberapa lembut geraknya. Itu butuh sekitar 15 detik, sekali tiap game dibuka. Freecam-nya kamu nyalakan sendiri? Tekan **Sudah menyala**, dan SlopCam memeriksanya dengan menggoyang kamera sedikit
 - Kontrol baru terbuka setelah freecam menyala, jadi kursor dan pemainmu tidak pernah bergerak sendiri
-- **Dua mode, dipilih di atas gambar.** **Joystick**: terbang dengan joystick, menoleh dengan gyro. **AR Walk**: kamera game bergerak bersama HP-mu. Jalan, jongkok, jinjit, atau kelilingi mobilnya, dan kamera menoleh persis sejauh HP. Tombol **Steps** mengatur seberapa besar langkahmu di game. Android memakai ARCore, iPhone memakai ARKit dengan LiDAR kalau ada. Gambar dari kamera HP tidak pernah keluar dari HP
+- **Dua mode, dipilih di atas gambar.** **Joystick**: terbang dengan joystick, menoleh dengan gyro. **AR Walk**: kamera game bergerak bersama HP-mu. Jalan, jongkok, jinjit, atau kelilingi mobilnya, dan kamera menoleh persis sejauh HP. Tombol **Steps** (1× sampai 20×) mengatur seberapa besar langkahmu di game: kecepatan freecam tiap game beda, jadi naikkan kalau kameranya nyaris tidak bergerak. Android memakai ARCore, iPhone memakai ARKit dengan LiDAR kalau ada. Gambar dari kamera HP tidak pernah keluar dari HP
 - **Device Scan** saat aplikasi dibuka: memeriksa gyro, sensor miring, ARCore atau ARKit, dan kamera kedalaman (ToF atau LiDAR). Kalau HP tidak mendukung AR Walk, mode itu terkunci dan Joystick tetap bisa dipakai
 - **Satu joystick** untuk bergerak jauh; arah pandang dari HP-mu sendiri. Kalau gyro mati, muncul joystick kedua untuk memutar kamera
 - **Gyro**: HP tegak berarti kamera lurus ke depan, seperti kamera sungguhan. Tombol **Gyro On/Off** ada di atas. Tanpa gyro pun semuanya bisa dipakai
@@ -26,6 +26,7 @@
 - Efek getaran: **Handheld**, **Walk** (hanya saat bergerak), dan **Car**, ditambah **Dolly zoom**
 - **Daftar HP di PC**: nama dan alamat IP setiap HP yang pernah memindai kode. Tekan **Remove**, dan HP itu tidak bisa menyambung lagi sampai memindai kode baru
 - Bentuk gambar: vertikal, horizontal, kotak, atau Auto yang mengikuti jendela Roblox di PC
+- **Ultra** di Live Quality dan Photo Quality: setajam gambar game di PC. Selama freecam menyala, jendela Roblox dibuat tegak dan setinggi layar, lalu ukurannya dikembalikan. Di layar 1440p potongan tegaknya jadi sekitar 765×1360 piksel; dari jendela biasa 1464×927 hanya 521×927
 - Untuk HP biasa sampai kencang: **Auto** memilih kualitas yang sanggup diputar HP-mu. Fitur yang tidak didukung diberi tanda **Device Not Supported**
 
 Begitu freecam menyala, kamera menoleh ke samping lalu kembali, sekitar satu detik. Itu disengaja: game tidak memberi tahu arah kameranya, jadi SlopCam melihatnya dari gambar. Di freecam lama, kamera menunduk ke tanah sebentar.

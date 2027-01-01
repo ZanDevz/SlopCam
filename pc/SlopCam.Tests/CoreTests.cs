@@ -487,6 +487,33 @@ public class TiltTests
         Assert.InRange(y[middle], 80 + 4 - 1.5, 80 + 4 + 1.5);
     }
 
+    /// <summary>For Ultra the game's window takes the phone's shape: more of what is filmed, and fewer pixels to draw in all.</summary>
+    [Theory]
+    [InlineData(2560, 1361, 764)] // a 1440p screen
+    [InlineData(1920, 1001, 562)]
+    [InlineData(1366, 690, 386)]
+    [InlineData(3840, 2081, 1168)]
+    public void A_window_in_the_phones_shape_gives_the_sharpest_picture(int w, int h, int atLeast)
+    {
+        var (gameW, gameH) = GameWindow.Fit(w, h, 9 / 16.0 * VideoPipeline.RoomToShake);
+        Assert.InRange(gameW, 800, w);
+        Assert.InRange(gameH, h - 2, h);
+        var p = VideoPipeline.Picture.Of((gameW, gameH), Shape.Vertical, 1440, false, VideoPipeline.RoomToShake, true);
+        Assert.InRange(p.ShownWidth, atLeast - 4, h);
+        Assert.Equal(9 / 16.0, (double)p.ShownWidth / p.ShownHeight, 2);
+    }
+
+    [Fact]
+    public void A_wide_picture_gets_a_wide_window()
+    {
+        var (w, h) = GameWindow.Fit(1920, 1040, 16 / 9.0);
+        Assert.Equal(16 / 9.0, (double)w / h, 2);
+        Assert.InRange(h, 1036, 1040);
+        (w, h) = GameWindow.Fit(1000, 1900, 16 / 9.0); // a screen on its side
+        Assert.Equal(1000, w);
+        Assert.InRange(h, 558, 564);
+    }
+
     /// <summary>Films a white bar on black, leans it with the real ffmpeg and measures the bar in what comes out.</summary>
     [Fact]
     public async Task A_finished_film_leans_and_a_straight_one_keeps_its_quality()

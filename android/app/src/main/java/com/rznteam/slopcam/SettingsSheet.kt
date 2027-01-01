@@ -56,7 +56,7 @@ fun SettingsSheet(s: Settings, device: Device, traits: Traits, calibrated: Boole
 fun SettingsContent(s: Settings, device: Device, traits: Traits, calibrated: Boolean, onChange: (Settings) -> Unit, onCalibrate: () -> Unit, onTurn: () -> Unit, onForget: () -> Unit) {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Heading(stringResource(R.string.set_motion))
-        if (device.gyro) Amount(stringResource(R.string.set_walk), s.walkScale, 0.5f..5f, times(s.walkScale)) { onChange(s.copy(walkScale = it)) }
+        if (device.gyro) Amount(stringResource(R.string.set_walk), s.walkScale, 0.5f..20f, times(s.walkScale)) { onChange(s.copy(walkScale = it)) }
         if (device.gyro) Label(stringResource(R.string.walk_hint), color = Look.Quiet, size = 13.sp)
         if (device.gyro) Amount(stringResource(R.string.set_gyro), s.gyro, 0.2f..4f, times(s.gyro)) { onChange(s.copy(gyro = it)) }
         else Label(stringResource(R.string.note_no_gyro), color = Look.Red, size = 13.sp)
@@ -87,6 +87,7 @@ fun SettingsContent(s: Settings, device: Device, traits: Traits, calibrated: Boo
         }
         Label(stringResource(if (refused) R.string.quality_refused else R.string.set_video_hint), color = if (refused) Look.Red else Look.Quiet, size = 13.sp)
         Choice(stringResource(R.string.set_clip), ClipQuality.entries, s.clip, { stringResource(CLIPS[it.ordinal]) }) { onChange(s.copy(clip = it)) }
+        Label(stringResource(R.string.ultra_hint), color = Look.Quiet, size = 13.sp)
 
         Heading("PC")
         Action(stringResource(R.string.set_forget), Look.Red, onForget)
@@ -94,8 +95,8 @@ fun SettingsContent(s: Settings, device: Device, traits: Traits, calibrated: Boo
 }
 
 private val SHAPES = listOf(R.string.shape_vertical, R.string.shape_horizontal, R.string.shape_square, R.string.shape_auto)
-private val QUALITIES = listOf(R.string.quality_saver, R.string.quality_balanced, R.string.quality_sharp)
-private val CLIPS = listOf(R.string.clip_small, R.string.clip_high, R.string.clip_best)
+private val QUALITIES = listOf(R.string.quality_saver, R.string.quality_balanced, R.string.quality_sharp, R.string.ultra)
+private val CLIPS = listOf(R.string.clip_small, R.string.clip_high, R.string.clip_best, R.string.ultra)
 
 private fun times(v: Float) = String.format(Locale.US, "%.1f×", v)
 private fun percent(v: Float) = "${(v * 100).toInt()}%"

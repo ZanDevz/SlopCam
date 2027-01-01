@@ -219,7 +219,7 @@ private struct WalkPill: View {
 /// How large the steps are; every tap takes the next size.
 private struct WalkScale: View {
     @Binding var scale: Double
-    private static let sizes = [1.0, 1.5, 2, 3, 5]
+    private static let sizes = [1.0, 1.5, 2, 3, 5, 10, 20]
     var body: some View {
         Button { Haptic.tick(); scale = Self.sizes.first { $0 > scale + 0.01 } ?? Self.sizes[0] } label: {
             VStack(spacing: 1) {

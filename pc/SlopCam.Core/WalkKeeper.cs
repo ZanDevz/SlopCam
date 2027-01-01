@@ -13,11 +13,15 @@ public sealed class WalkKeeper
     public const double FullSpeed = 64;
     /// <summary>The freecam is set to this share of its speed, so that a short press of a key is a short way.</summary>
     public const double Level = 0.25;
-    const double Spring = 2 * Math.PI * 1.5; // how quickly the freecam gets to its speed
-    const double Ahead = 0.2, Smooth = 0.12; // seconds: what the spring holds back, and how long to listen for how fast somebody walks
+    /// <summary>How stiff the freecam's spring is, in swings a second: how quickly it gets to its speed. Players can set that in its menu.</summary>
+    public double Stiff { get; set; } = UsualStiff;
+    public const double UsualStiff = 1.5;
+    double Spring => 2 * Math.PI * Stiff;
+    double Ahead => Math.Min(0.5, 0.3 / Stiff); // seconds that the spring holds back
+    const double Smooth = 0.12; // seconds to listen for how fast somebody walks
     const double Enough = 0.6; // of a press; less would only go to and fro
     const double Back = 1.1;
-    const double Farthest = 14; // studs; what is still missing beyond that is given up, or it would go on long after everybody stopped
+    const double Farthest = 30; // studs; what is still missing beyond that is given up, or it would go on long after everybody stopped
 
     readonly record struct Way(double Right, double Up, double Ahead)
     {
@@ -103,6 +107,16 @@ public sealed class WalkKeeper
     {
         _missing = Coming.FromCamera(_up, _lean); // nothing is owed afterwards
         var w = _walks.ToCamera(_up, _lean);
+        return (w.Right, w.Up, w.Ahead);
+    }
+
+    /// <summary>
+    /// The keys go along the camera's own directions, so a camera that looks down a little sinks with every step ahead. This
+    /// turns a push of the joystick, meant along the ground, into what the keys must do for that.
+    /// </summary>
+    public static (double Right, double Up, double Ahead) AlongGround(double right, double up, double ahead, double looks, double lean)
+    {
+        var w = new Way(right, up, ahead).ToCamera(looks, lean);
         return (w.Right, w.Up, w.Ahead);
     }
 

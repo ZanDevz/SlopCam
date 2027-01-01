@@ -60,5 +60,6 @@
     <string name="clip_small" translatable="false">Small</string>
     <string name="clip_high" translatable="false">High</string>
     <string name="clip_best" translatable="false">Best</string>
+    <string name="ultra" translatable="false">Ultra</string>
     <string name="set_forget" translatable="false">Disconnect PC</string>
 </resources>

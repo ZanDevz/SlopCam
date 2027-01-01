@@ -39,7 +39,7 @@ After this, every TCP message is a record: length (`u32`), then AES-128-GCM ciph
 
 | Phone to PC | Content |
 | --- | --- |
-| 1 settings | JSON: `shape` (`vertical`, `horizontal`, `square`, `auto`), `short` (shorter side), `fps`, `mbps` (the most to use), `clipShort`, `clipFps`, `clipQuality` (0 to 2) |
+| 1 settings | JSON: `shape` (`vertical`, `horizontal`, `square`, `auto`), `short` (shorter side), `fps`, `mbps` (the most to use), `clipShort`, `clipFps`, `clipQuality` (0 to 3), `large` (optional; the game's window takes the phone's shape and becomes as large as it can while the freecam is on) |
 | 2 alive | empty, every second |
 | 3 calibrate | empty |
 | 4 record | `1` start, `0` stop |

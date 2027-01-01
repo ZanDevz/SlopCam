@@ -11,11 +11,12 @@ public enum Shape { Vertical, Horizontal, Square, Auto }
 /// <param name="Short">Pixels along the shorter side of the live picture, at most.</param>
 /// <param name="Mbps">The most the live picture may use. It uses less when the Wi-Fi is weak.</param>
 /// <param name="ClipShort">Pixels along the shorter side of recordings.</param>
-/// <param name="ClipQuality">0 small files, 1 high, 2 as good as it gets.</param>
-public record VideoSettings(Shape Shape = Shape.Vertical, int Short = 1080, int Fps = 60, int Mbps = 20, int ClipShort = 1080, int ClipFps = 60, int ClipQuality = 1)
+/// <param name="ClipQuality">0 small files, 1 high, 2 best, 3 ultra: as many pixels as the game draws.</param>
+/// <param name="Large">While the freecam is on, the game's window gets the phone's shape and is made as large as the screen allows.</param>
+public record VideoSettings(Shape Shape = Shape.Vertical, int Short = 1080, int Fps = 60, int Mbps = 20, int ClipShort = 1080, int ClipFps = 60, int ClipQuality = 1, bool Large = false)
 {
     public VideoSettings Sane() => new(Enum.IsDefined(Shape) ? Shape : Shape.Vertical, Math.Clamp(Short, 240, 1440) & ~1, Math.Clamp(Fps, 24, 120), Math.Clamp(Mbps, 2, 80),
-        Math.Clamp(ClipShort, 480, 2160) & ~1, Math.Clamp(ClipFps, 24, 120), Math.Clamp(ClipQuality, 0, 2));
+        Math.Clamp(ClipShort, 480, 2160) & ~1, Math.Clamp(ClipFps, 24, 120), Math.Clamp(ClipQuality, 0, 3), Large);
 }
 
 /// <summary>Captures and encodes with ffmpeg, on the GPU where possible, and restarts it when the window changes.</summary>
@@ -27,6 +28,14 @@ public sealed class VideoPipeline(GameWindow game)
     /// one that only shakes needs next to nothing.
     /// </summary>
     public const double RoomToLean = 16 / 9.0, RoomToShake = 1.12;
+    /// <summary>Width by height of what is filmed when the window gives all that is wanted, and of what is shown. Null where the picture follows the window.</summary>
+    public (double Filmed, double Shown)? Wants => _settings.Shape switch
+    {
+        Shape.Auto => null,
+        Shape.Horizontal => (16 / 9.0, 16 / 9.0),
+        Shape.Square => (Math.Min(_room, 1.5), 1),
+        _ => (9 / 16.0 * _room, 9 / 16.0),
+    };
     public double Room { get => _room; set => Change(() => _room = value, _room != value); }
     double _room = RoomToLean;
     /// <summary>Width by height of the part of the live picture that is meant to be seen, from its middle.</summary>
@@ -47,7 +56,7 @@ public sealed class VideoPipeline(GameWindow game)
         {
             var next = value.Sane();
             // Only what shapes the live picture needs a restart.
-            Change(() => _settings = next, next with { Mbps = _settings.Mbps, ClipShort = _settings.ClipShort, ClipFps = _settings.ClipFps, ClipQuality = _settings.ClipQuality } != _settings);
+            Change(() => _settings = next, next with { Mbps = _settings.Mbps, ClipShort = _settings.ClipShort, ClipFps = _settings.ClipFps, ClipQuality = _settings.ClipQuality, Large = _settings.Large } != _settings);
             _settings = next;
         }
     }

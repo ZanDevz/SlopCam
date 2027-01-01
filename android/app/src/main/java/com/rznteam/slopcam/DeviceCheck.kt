@@ -13,7 +13,9 @@ import android.media.MediaFormat
 import android.os.Build
 
 enum class Tier { LOW, MID, HIGH }
-enum class Quality(val short: Int, val fps: Int, val mbps: Int) { SAVER(540, 30, 8), BALANCED(720, 60, 16), SHARP(1080, 60, 30) }
+enum class Quality(val short: Int, val fps: Int, val mbps: Int) { SAVER(540, 30, 8), BALANCED(720, 60, 16), SHARP(1080, 60, 30),
+    /** As sharp as the PC draws it. Never chosen by itself. */
+    ULTRA(1440, 60, 50) }
 
 /** What this phone can do. Anything it cannot is said out loud instead of silently not working. */
 /** [depth]: a camera that measures distances (ToF). ARCore uses it by itself where there is one, and does without it elsewhere. */

@@ -23,6 +23,7 @@
 - **Track**: tap a car or player and the camera keeps it in the middle. When something covers it, SlopCam waits and looks for the same one. It does not move on to another
 - **Photos** with nine filters: Vivid, Dramatic, Mono, Silvertone, Noir and more, sent to the phone's gallery
 - Smooth zoom from .5× to 5×: tap a lens, slide the zoom wheel or pinch. Zooming with the PC mouse shows on the phone too
+- **Ultra** under Live Quality and Photo Quality is as sharp as the PC draws the game: while the freecam is on, the Roblox window becomes upright and as tall as the screen, and gets its own size back afterwards
 - Shake effects: **Handheld**, **Walk** (only on the move) and **Car**, plus **Impact** and **Dolly zoom**
 - **A list of phones on the PC**, with the name and IP address of each. **Remove** one and it cannot connect again until it scans a new code
 - Picture shape: vertical, horizontal, square, or Auto, which follows the Roblox window on the PC

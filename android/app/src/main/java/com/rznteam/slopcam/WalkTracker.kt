@@ -118,13 +118,16 @@ class WalkTracker(private val context: Context, private val onState: (State) -> 
     private fun follow(session: Session) {
         var lostAt = SystemClock.elapsedRealtime(); var told = State.STARTING
         val p = FloatArray(3)
-        var lastNs = 0L
+        var lastNs = 0L; var newAt = lostAt
         while (running) {
             val frame = session.update()
-            if (frame.timestamp == lastNs) { Thread.sleep(2); continue }
-            lastNs = frame.timestamp
             val now = SystemClock.elapsedRealtime()
-            if (frame.camera.trackingState == TrackingState.TRACKING) {
+            // The camera sent nothing new. For long that means another app took it, and then nobody knows where the phone is.
+            val silent = frame.timestamp == lastNs
+            if (silent) Thread.sleep(if (now - newAt < SILENT_MS) 2 else 20)
+            if (silent && now - newAt < SILENT_MS) continue
+            if (!silent) { lastNs = frame.timestamp; newAt = now }
+            if (!silent && frame.camera.trackingState == TrackingState.TRACKING) {
                 val pose = frame.camera.displayOrientedPose
                 pose.getTranslation(p, 0)
                 val back = pose.zAxis
@@ -139,6 +142,8 @@ class WalkTracker(private val context: Context, private val onState: (State) -> 
             }
         }
     }
+
+    private companion object { const val SILENT_MS = 500 }
 
     /** ARCore hands its pictures to a texture, so it wants a graphics context, although nothing is ever drawn. */
     private class Offscreen {

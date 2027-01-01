@@ -55,7 +55,7 @@ public sealed class CamServer : IAsyncDisposable
         set { lock (_inputGate) { _tuning = value; _mapper.Tuning = ToUse; _mapper.ForgetPitch(); } }
     }
     Tuning? _tuning;
-    Tuning ToUse => Freecam?.Traits.Newest == true ? Tuning.Newest : _tuning ?? new();
+    Tuning ToUse => Freecam?.Traits is { Newest: true } t ? t.Turning : _tuning ?? new();
     /// <summary>Raised with freshly measured values, so that they can be kept.</summary>
     public event Action<Tuning>? Calibrated;
     /// <summary>Whether a freecam that was never measured is measured as soon as it is found.</summary>
@@ -104,11 +104,12 @@ public sealed class CamServer : IAsyncDisposable
         Freecam.Changed += () =>
         {
             if (Freecam.State != FreecamState.On) Follower?.Stop();
+            else Video!.Room = Freecam.Traits.Tilts ? VideoPipeline.RoomToShake : VideoPipeline.RoomToLean;
+            Shape();
             lock (_inputGate)
             {
                 if (Freecam.State == FreecamState.On) { _mapper.Traits = Freecam.Traits; _mapper.Tuning = ToUse; _mapper.FreshFreecam(); } else ReleaseLocked();
             }
-            if (Freecam.State == FreecamState.On) Video!.Room = Freecam.Traits.Tilts ? VideoPipeline.RoomToShake : VideoPipeline.RoomToLean;
             Changed?.Invoke();
         };
         Video = new VideoPipeline(game);
@@ -257,7 +258,7 @@ public sealed class CamServer : IAsyncDisposable
             finally
             {
                 session.Close();
-                if (Interlocked.CompareExchange(ref _session, null, session) == session) { _phoneLeft = Environment.TickCount64; StopVideo(); Follower.Stop(); Release(); }
+                if (Interlocked.CompareExchange(ref _session, null, session) == session) { _phoneLeft = Environment.TickCount64; StopVideo(); Follower.Stop(); Release(); Shape(); }
                 Changed?.Invoke();
             }
         }
@@ -346,6 +347,7 @@ public sealed class CamServer : IAsyncDisposable
                         if (JsonSerializer.Deserialize<VideoSettings>(body.Span, Json) is { } v)
                         {
                             Video.Settings = v;
+                            Shape();
                             lock (_governor) { _governor.SetLimit(Video.Settings.Mbps); Video.Mbps = _governor.Mbps; }
                         }
                     }
@@ -512,6 +514,18 @@ public sealed class CamServer : IAsyncDisposable
             if (Math.Abs(_mapper.Fov - fov) < 0.1) _mapper.Turned(turn, age + clock.Elapsed.TotalSeconds + Lateness.Copying, joined, since);
     }
 
+    readonly object _shapeGate = new();
+    /// <summary>
+    /// For the best picture the game's window takes the phone's shape and becomes as large as it can, but only while the freecam
+    /// is on and a phone asks for that. Then it gets its own size back.
+    /// </summary>
+    void Shape()
+    {
+        lock (_shapeGate)
+            if (_session != null && Freecam.State == FreecamState.On && Video is { Settings.Large: true, Wants: var (filmed, shown) }) { if (_game.Enlarge(filmed, shown)) Trace.Write($"the game's window is {_game.ClientArea()} now"); }
+            else if (Freecam.State != FreecamState.Checking || _session is null || !Video!.Settings.Large) _game.PutBack();
+    }
+
     void Release() { lock (_inputGate) ReleaseLocked(); }
     void ReleaseLocked() { _driving = false; _mapper.ReleaseAll(); }
 
@@ -582,5 +596,6 @@ public sealed class CamServer : IAsyncDisposable
         await Follower.DisposeAsync();
         await Clips.DisposeAsync();
         Release();
+        _game.PutBack();
     }
 }

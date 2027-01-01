@@ -7,7 +7,7 @@ namespace SlopCam.Tests;
 /// <summary>Roblox's newest freecam does not stop straight up and straight down. Where it looks must be seen, never pushed for.</summary>
 public class NewestTests(ITestOutputHelper output)
 {
-    sealed class Game(double pitch) : IInputSink
+    sealed class Game(double pitch, double stiff = 1) : IInputSink
     {
         public double Yaw, Pitch = pitch, Lowest = pitch, Highest = pitch;
         double _goalYaw, _goalPitch = pitch, _yawSpeed, _pitchSpeed;
@@ -20,7 +20,7 @@ public class NewestTests(ITestOutputHelper output)
         {
             for (int k = 0; k < 8; k++)
             {
-                const double w = 2 * Math.PI, h = 0.001;
+                double w = 2 * Math.PI * stiff; const double h = 0.001;
                 _yawSpeed += (w * w * (_goalYaw - Yaw) - 2 * w * _yawSpeed) * h; Yaw += _yawSpeed * h;
                 _pitchSpeed += (w * w * (_goalPitch - Pitch) - 2 * w * _pitchSpeed) * h; Pitch += _pitchSpeed * h;
             }
@@ -28,9 +28,9 @@ public class NewestTests(ITestOutputHelper output)
         }
     }
 
-    sealed class Play(Game game, double late = 0.06, bool blind = false)
+    sealed class Play(Game game, double late = 0.06, bool blind = false, double believed = 1)
     {
-        public readonly InputMapper Map = new(game) { Traits = new(Key.L, 90, LevelBy.DoubleTap, 0.25), Tuning = Tuning.Newest };
+        public readonly InputMapper Map = new(game) { Traits = new(Key.L, 90, LevelBy.DoubleTap, 0.25), Tuning = new GameTraits { TurnStiff = believed }.Turning };
         readonly Queue<(double At, double Yaw, double Pitch)> _were = new();
         (double At, double Yaw, double Pitch)? _shown;
         readonly Random _random = new(3);
@@ -96,6 +96,24 @@ public class NewestTests(ITestOutputHelper output)
         play.Run(4, _ => Play.Phone(0, 0, 2));
         output.WriteLine($"after center: {game.Pitch:0.0}");
         Assert.InRange(game.Pitch, -3, 3);
+    }
+
+    /// <summary>Somebody walks about with the phone. With the wrong stiffness the camera was believed to look elsewhere, and sank.</summary>
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(0.5, 0.5)]
+    [InlineData(2, 2)]
+    [InlineData(0.5, 0.62)] // measured a little wrong
+    public void Does_not_sink_while_the_phone_moves(double stiff, double believed)
+    {
+        var game = new Game(-15, stiff);
+        var play = new Play(game, believed: believed);
+        play.Run(6, _ => Play.Phone(0, 0));
+        play.Run(40, t => Play.Phone(50 * Math.Sin(t * 1.1) + 6 * Math.Sin(t * 7), -10 + 25 * Math.Sin(t * 1.7) + 4 * Math.Sin(t * 9)));
+        play.Run(3, _ => Play.Phone(0, -10));
+        output.WriteLine($"{stiff} Hz believed {believed}: looks {game.Pitch:0.0}, turned {game.Yaw:0.0}, was between {game.Lowest:0} and {game.Highest:0}");
+        Assert.InRange(game.Pitch, -15, -5);
+        Assert.InRange(game.Lowest, -55, 90);
     }
 
     [Fact]

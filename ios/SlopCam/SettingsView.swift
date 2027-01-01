@@ -8,7 +8,7 @@ struct SettingsView: View {
         Form {
             Section(text("set_motion")) {
                 if model.walk != .unsupported {
-                    amount("set_walk", $model.settings.walkScale, 0.5...5) { String(format: "%.1f×", $0) }
+                    amount("set_walk", $model.settings.walkScale, 0.5...20) { String(format: "%.1f×", $0) }
                     Text(text("walk_hint")).font(.footnote).foregroundColor(.secondary)
                 }
                 if model.hasGyro { amount("set_gyro", $model.settings.gyro, 0.2...4) { String(format: "%.1f×", $0) } }
@@ -47,8 +47,8 @@ struct SettingsView: View {
                 choice("set_quality", $model.settings.quality, Quality.allCases) { text("quality_\($0.rawValue)") }
             } header: { Text(text("set_video")) } footer: { Text(text("set_shape_hint") + "\n" + text("set_video_hint")) }
             Section {
-                choice("set_clip", $model.settings.clip, ClipQuality.allCases) { text(["clip_small", "clip_high", "clip_best"][$0.rawValue]) }
-            }
+                choice("set_clip", $model.settings.clip, ClipQuality.allCases) { text(["clip_small", "clip_high", "clip_best", "clip_ultra"][$0.rawValue]) }
+            } footer: { Text(text("ultra_hint")) }
             Section("PC") { Button(text("set_forget"), role: .destructive) { dismiss(); model.forget() } }
         }.tint(Look.amber)
     }

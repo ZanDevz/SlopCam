@@ -73,7 +73,7 @@ public sealed class InputMapper(IInputSink sink)
     public GameTraits Traits
     {
         get => _traits;
-        set { _roll.Release(); _traits = value; _pitch.Ends = !value.Newest && (value.Toggle != null || value.Tilts); } // nobody knows what one is like that was never scanned
+        set { _roll.Release(); _traits = value; _walk.Stiff = value.FlyStiff; _pitch.Ends = !value.Newest && (value.Toggle != null || value.Tilts); } // nobody knows what one is like that was never scanned
     }
     GameTraits _traits = new();
     RollKeeper _roll = new(sink.Key);
@@ -83,7 +83,7 @@ public sealed class InputMapper(IInputSink sink)
     double Widen => _traits.Tilts ? 0 : Math.Log2(Tilt.Steady);
     readonly WalkKeeper _walk = new();
     (int Right, int Up, int Ahead) _keys; // that fly the camera just now
-    const float FarthestStep = 2; // metres in one packet; more is a slip of the phone's eye
+    const float FarthestStep = 5; // metres in one packet; more is a slip of the phone's eye
     double _flies = 1; // what the arrow keys have made of the freecam's speed
 
     double _zoomShift; // doublings that somebody added with the PC's own mouse wheel
@@ -261,17 +261,19 @@ public sealed class InputMapper(IInputSink sink)
 
     void SeePitch(double yaw, double pitch, double roll, double at, double since)
     {
-        if (!_hasBaseline || _follow != null || (_pitch.Ends && !_pitch.Known) || Math.Abs(_now.MoveX) + Math.Abs(_now.MoveY) + Math.Abs(_now.MoveZ) > 0.3) return;
+        if (!_hasBaseline || _follow != null || (_pitch.Ends && !_pitch.Known) || _clock - _flewAt < Math.Max(0.5, 0.9 / _walk.Stiff)) return; // near things go by then, which looks like turning
         double late = at - Late.Seconds, asked = _yawWas.At(late) - _yawWas.At(late - since);
         if (Math.Abs(asked) < 0.35 || _looked.Count == 0 || _looked.Peek().At > late - since) return;
         var then = _looked.Last(l => l.At <= late); var before = _looked.Last(l => l.At <= late - since);
         double a = then.Leans * Math.PI / 180, way = Math.Sign(asked);
         double side = way * (yaw * Math.Cos(a) + pitch * Math.Sin(a)), round = -way * (roll - (then.Leans - before.Leans));
         double sure = side * side + round * round, off = Math.Atan2(round, side) - then.Looks * Math.PI / 180;
-        if (sure < 0.2) return;
+        // While it looks up or down quickly, being off by a moment is being off by degrees. It is soon slower again.
+        if (sure < 0.2 || (_pitch.Known && Math.Abs(then.Looks - before.Looks) > 25 * since)) return;
         const double memory = 0.97; // a second or so of turning
         (_offX, _offY, _offSure) = (_offX * memory + sure * Math.Cos(off), _offY * memory + sure * Math.Sin(off), _offSure * memory + sure);
-        if (_offSure < Certain || Math.Sqrt(_offX * _offX + _offY * _offY) < Agree * _offSure) return;
+        bool known = _pitch.Known; // then it takes more to believe in something else
+        if (_offSure < Certain || Math.Sqrt(_offX * _offX + _offY * _offY) < (known ? 0.94 : Agree) * _offSure) return;
         double by = Math.Atan2(_offY, _offX) * 180 / Math.PI;
         _sawPitchAt = _clock;
         if (_pitch.Known && Math.Abs(by) < Small) return;
@@ -338,7 +340,7 @@ public sealed class InputMapper(IInputSink sink)
         _yawWas.Turn(dx / counts, dt, Tuning.LagSeconds, _clock);
         _walk.Step(dt, _yawWas.Now - looked, _pitch.Looks, Leans, _keys, WalkKeeper.FullSpeed * _flies * (_down.Contains(Key.Shift) ? _traits.SlowBy : 1));
         _pitchWas.Turn(-dy / counts / PitchRatio, dt, Tuning.LagSeconds, _clock);
-        if (_down.Count > 0) _flewAt = _clock;
+        if (_keys != default) _flewAt = _clock;
         _looked.Enqueue((_clock, _pitch.Looks, Leans));
         while (_looked.Peek().At < _clock - 1) _looked.Dequeue();
         if (_traits.Tilts) _roll.Step(_now.Roll, _traits.TiltRate / Tuning.Slowdown(Fov), _traits.Level, Tuning.LagSeconds, Fps, dt);
@@ -359,9 +361,11 @@ public sealed class InputMapper(IInputSink sink)
             Axis(way, Key.Up, Key.Down);
             share = speed / _flies;
         }
-        bool mayShift = !(_traits.Tilts && _traits.Toggle is Key.Z or Key.C or Key.X);
+        bool mayShift = _traits.SlowBy < 1 && !(_traits.Tilts && _traits.Toggle is Key.Z or Key.C or Key.X);
         if (walks && !moving)
         {
+            // Until it is known where the camera looks, nobody can say which key goes which way, and flying would spoil the look around.
+            if (!_pitch.Known) { _walk.Forget(); Set(Key.Shift, false); Fly(0, 0, 0); return; }
             double press = WalkKeeper.FullSpeed * _flies * TickInterval.TotalSeconds;
             var (right, up, ahead, gently) = _walk.Keys(press, mayShift ? press * _traits.SlowBy : press);
             Set(Key.Shift, gently);
@@ -369,13 +373,17 @@ public sealed class InputMapper(IInputSink sink)
             Fly(right, up, ahead);
             return;
         }
+        var push = (Right: (double)_now.MoveX, Up: (double)_now.MoveZ, Ahead: (double)_now.MoveY);
+        // Ahead means along the ground. The keys go where the camera looks, and it would sink with every step.
+        if (!moving) push = default;
+        else if (_pitch.Known) push = WalkKeeper.AlongGround(push.Right, push.Up, push.Ahead, _pitch.Looks, Leans);
         var ride = _walk.Ride();
         double along = walks ? 1 / (WalkKeeper.FullSpeed * speed) : 0;
         // Where the freecam's own slow key does it, flying stays smooth. Not if that key would turn the tilting keys into the one that ends the freecam.
         bool slow = moving && _traits.SlowBy < 0.9 && share <= _traits.SlowBy * 1.1 && mayShift;
         Set(Key.Shift, slow);
         if (slow) share /= _traits.SlowBy;
-        Fly(_x.Step((float)(_now.MoveX + ride.Right * along), share), _z.Step((float)(_now.MoveZ + ride.Up * along), share), _y.Step((float)(_now.MoveY + ride.Ahead * along), share));
+        Fly(_x.Step((float)(push.Right + ride.Right * along), share), _z.Step((float)(push.Up + ride.Up * along), share), _y.Step((float)(push.Ahead + ride.Ahead * along), share));
     }
 
     void Fly(int right, int up, int ahead)
@@ -443,7 +451,7 @@ public sealed class InputMapper(IInputSink sink)
         public int Step(float value, double share)
         {
             double v = Math.Clamp(value, -1f, 1f);
-            if (Math.Abs(v) < 0.06) { _error = 0; return 0; }
+            if (Math.Abs(v) < 0.02) { _error = 0; return 0; }
             v = Math.Clamp(v * share, -1, 1);
             if (Math.Abs(v) > 0.94) { _error = 0; return Math.Sign(v); }
             _error += v;
