@@ -11,6 +11,11 @@ namespace SlopCam.Core;
 /// games carry; Roblox's own latest freecam counts per second instead.</param>
 public record Tuning(double CountsPerDegree = 2.67, double FovPerNotch = 2.5, double LagSeconds = 0.32, bool PerPicture = true)
 {
+    /// <summary>
+    /// Roblox's newest freecam, the one with C and Z for tilting. It is the same in every game and was measured in Roblox Studio,
+    /// so there is nothing to find out: 3/8 of a degree for each count and 5 degrees for each notch, at any frame rate.
+    /// </summary>
+    public static readonly Tuning Newest = new(8 / 3.0, 5, 1 / Math.PI, false);
     /// <summary>The frame rate that all values are meant for.</summary>
     public const double UsualFps = 60;
     /// <summary>How much more input the freecam needs at this frame rate than at the usual one.</summary>

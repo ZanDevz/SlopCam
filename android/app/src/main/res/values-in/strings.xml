@@ -59,9 +59,24 @@
     <string name="tilt_hint">Saat Gyro menyala, kamera miring sejauh HP dimiringkan</string>
     <string name="stabilizer_hint">Getaran tanganmu tidak terlihat</string>
     <string name="set_speed_hint">Freecam game ini tidak bisa terbang lebih cepat dari biasanya.</string>
-    <string name="note_walk_on">Silakan berjalan: kamera game ikut ke mana pun HP-mu pergi.</string>
+    <string name="note_walk_on">Jalan, jongkok, atau jinjit: kamera game ikut bergerak.</string>
     <string name="note_walk_lost">AR Walk tidak bisa mengenali ruangan. Arahkan kamera belakang HP ke tempat yang terang dan tidak polos, dan jangan tertutup jari.</string>
     <string name="note_walk_failed">AR Walk tidak bisa menyala. Ia butuh izin kamera, dan kameranya tidak boleh sedang dipakai aplikasi lain.</string>
-    <string name="note_no_walk">Device Not Supported: HP ini tidak punya ARCore, jadi posisinya di ruangan tidak diketahui. Joystick dan gyro tetap bisa dipakai.</string>
-    <string name="walk_hint">Berjalanlah membawa HP dan kamera ikut berjalan, berputar persis sejauh HP. Gyro Speed tidak dipakai saat ini menyala.</string>
+    <string name="note_no_walk">Device Not Supported: HP ini tidak bisa mengetahui posisinya di ruangan, jadi AR Walk terkunci. Joystick tetap bisa dipakai.</string>
+    <string name="walk_hint">Untuk AR Walk: seberapa jauh kamera bergerak tiap kamu melangkah. Di mode itu kamera menoleh persis sejauh HP, berapa pun Gyro Speed-nya.</string>
+    <string name="scan_gyro">Kamera menoleh mengikuti HP</string>
+    <string name="scan_no_gyro">Tidak ada. Menoleh dengan joystick Look</string>
+    <string name="scan_tilt">Kamera miring mengikuti HP</string>
+    <string name="scan_no_tilt">Tidak ada. Kamera selalu datar</string>
+    <string name="scan_asking">Memeriksa…</string>
+    <string name="scan_arcore">Tahu posisi HP di ruangan</string>
+    <string name="scan_arcore_install">Didukung, tetapi belum terpasang atau terlalu lama</string>
+    <string name="scan_no_arcore">Tidak didukung HP ini</string>
+    <string name="scan_depth">Ada. AR Walk juga bisa tanpa ini</string>
+    <string name="scan_no_depth">Tidak ada, dan tidak wajib</string>
+    <string name="scan_joystick">Siap: terbang dengan joystick</string>
+    <string name="scan_walk">Siap: jalan, jongkok, dan jinjit membawa HP</string>
+    <string name="scan_walk_install">Ketuk AR Walk di layar kamera untuk memasang ARCore</string>
+    <string name="scan_walk_locked">Device Not Supported. HP ini hanya bisa memakai Joystick</string>
+    <string name="scan_continue">Lanjut</string>
 </resources>

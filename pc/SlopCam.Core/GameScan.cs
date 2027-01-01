@@ -9,6 +9,11 @@ namespace SlopCam.Core;
 public sealed record GameTraits(Key? Toggle = Key.P, double TiltRate = 0, LevelBy Level = LevelBy.Turning, double SlowBy = 1, bool Faster = false)
 {
     public bool Tilts => TiltRate != 0;
+    /// <summary>
+    /// Roblox's newest freecam: a double tap levels it, and the arrow keys open its menu. It does not stop straight up and
+    /// straight down, but goes on until it is upside down, so it must never be pushed against an end.
+    /// </summary>
+    public bool Newest => Tilts && Level == LevelBy.DoubleTap && !Faster;
 }
 
 public enum LevelBy { Turning, DoubleTap, KeyX }

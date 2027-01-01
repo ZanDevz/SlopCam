@@ -6,6 +6,7 @@ namespace SlopCam.Core;
 /// askew by as much. So this first pushes the camera all the way down, where it is certain to look at the ground, and from
 /// there works out what the game's own spring and its two ends make of the mouse. Whenever the phone points almost straight
 /// up or down, the camera is pushed against that end again, which wipes out all that went wrong since. Degrees from the horizon.
+/// Roblox's newest freecam has no ends, see <see cref="Ends"/>: there somebody must see where it looks and say so.
 /// </summary>
 public sealed class PitchKeeper
 {
@@ -24,6 +25,15 @@ public sealed class PitchKeeper
     double _from = -End; // the end that it touched last; only since then can its place be wrong
     int _end; // 1 while pushing against the upper end, -1 against the lower
     bool _swing;
+
+    /// <summary>Whether the game's camera stops straight up and straight down. If not, it would go on until it is upside down.</summary>
+    public bool Ends { get; set; } = true;
+    const double Highest = 88; // where there are no ends, so that it never tips over
+
+    /// <summary>Somebody saw where the camera looks, when nobody knew.</summary>
+    public void Found(double looks) { (_at, _rest, _knownFor, _end, _from) = (_at + looks, _rest + looks, 0, 0, -End); Known = _swing = true; }
+    /// <summary>Somebody saw that the camera looks this much further up than it was believed to.</summary>
+    public void Off(double by) { if (!Known) return; _at += by; _rest += by; if (_end == 0) _swing = true; }
 
     /// <summary>Whether it is certain where the camera looks.</summary>
     public bool Known { get; private set; }
@@ -47,7 +57,9 @@ public sealed class PitchKeeper
     {
         want = Math.Clamp(want, -End, End);
         double over = Math.Abs(want) - Soft;
-        if (over > 0) want = Math.Sign(want) * (Soft + over * Hurry);
+        if (!Ends) want = Math.Clamp(want, -Highest, Highest);
+        else if (over > 0) want = Math.Sign(want) * (Soft + over * Hurry);
+        if (!Known && !Ends) return 0;
         if (!Known)
         {
             double missing = FirstPush - _down + coming;
@@ -62,12 +74,12 @@ public sealed class PitchKeeper
         }
         _knownFor += dt;
         double will = _rest + coming;
-        if (_swing) (_swing, _ease, _end) = (false, Math.Clamp(will, -End, End) - want, 0);
+        if (_swing) (_swing, _ease, _end) = (false, (Ends ? Math.Clamp(will, -End, End) : will) - want, 0);
         else if (Math.Abs(want - _want) > 25) _ease += _want - want; // never in one jump
         _want = want;
         _ease *= Math.Exp(-dt / Ease);
         if (_end == 0 && Math.Abs(want) > End) (_end, _pushed) = (Math.Sign(want), 0);
-        if (_end == 0) return Math.Clamp(want + _ease, -End, End) - will;
+        if (_end == 0) return (Ends ? Math.Clamp(want + _ease, -End, End) : want + _ease) - will;
         // Once begun, finish it, even if the phone is already on its way back: half of it would leave the camera askew.
         if (_pushed < Enough)
         {
@@ -96,7 +108,7 @@ public sealed class PitchKeeper
             _at = _rest + (off + k * dt) * decay;
             _speed = (_speed - w * k * dt) * decay;
         }
-        if (!Known) return;
+        if (!Known || !Ends) return;
         double over = _at - Math.Clamp(_at, -End, End); // the way that it could not go is lost
         _at -= over; _rest -= over;
         if (over != 0) _from = Math.Sign(over) * End;
@@ -108,6 +120,7 @@ public sealed class PitchKeeper
     /// </summary>
     public void Remeasured(double times)
     {
+        if (!Ends) return; // somebody sees to it anyway
         if (!Known) (_down, _at, _rest, _speed) = (_down * times, _at * times, _rest * times, _speed * times);
         else if (_knownFor < Measuring) (_at, _rest, _speed) = ((_at + End) * times - End, (_rest + End) * times - End, _speed * times);
     }
@@ -115,6 +128,7 @@ public sealed class PitchKeeper
     /// <summary>The same, but it was so ever since the camera touched an end: then it is not where it was believed to be.</summary>
     public void WasWrong(double times)
     {
+        if (!Ends) return;
         if (!Known) { Remeasured(times); return; }
         (_at, _rest, _speed) = (_from + (_at - _from) * times, _from + (_rest - _from) * times, _speed * times);
         if (_end == 0) _swing = true;

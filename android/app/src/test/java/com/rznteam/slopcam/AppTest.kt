@@ -48,6 +48,8 @@ class AppTest {
         ShadowMediaCodecList.addCodec(MediaCodecInfoBuilder.newBuilder().setName("test.avc").setCapabilities(avc).build())
         for (list in listOf("sAllCodecInfos", "sRegularCodecInfos")) ReflectionHelpers.setStaticField(MediaCodecList::class.java, list, null) // Android reads the list once
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.onNodeWithText("Device Scan").assertExists() // first of all it says what this phone can do
+            compose.onNodeWithText("Lanjut").performScrollTo().performClick()
             compose.onNodeWithText("Buka SlopCam di PC, lalu pindai kodenya").assertExists()
             compose.onNodeWithText("Izinkan kamera").assertExists()
 

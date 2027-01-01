@@ -10,7 +10,9 @@ Phone as a camera for Roblox freecam. PC program (C#, WPF), Android app (Kotlin,
 - `GameScan` must leave the game as it found it (level, at its own speed), also when it could not tell. Try changes with `--scan-dry`, seeds 5 to 8.
 - Pitch is absolute: an upright phone looks at the horizon, wherever it was when the freecam started (it often lies on the table then). Only "center" changes that. Test leaned back 30 to 68 degrees too, not only upright.
 - Up and down follow the phone at most 1.3x, however quick the gyro is set, or the camera reaches its end half way.
-- The game's own pitch is unknown and stops at 90 degrees: `PitchKeeper` pushes to the ground first and models the rest. Never send pitch as plain differences.
+- The game's own pitch is unknown. In older freecams it stops at 90 degrees: `PitchKeeper` pushes to the ground first and models the rest. Never send pitch as plain differences.
+- Roblox's newest freecam (`GameTraits.Newest`) has no end: pushed on, it goes upside down. There (`PitchKeeper.Ends` false) the PC turns to the side and back and sees in the pictures how far up it looks (`InputMapper.SeePitch`: the picture goes round by the sine of the pitch). It corrects itself the same way while the phone turns. Its turning is known (`Tuning.Newest`) and never measured.
+- The phone has two ways to work, never mixed: Joystick (gyro, Up/Down, Look without gyro) and AR Walk (one joystick, turning 1:1, no Up/Down). AR Walk is locked where the Device Scan at the start finds no ARCore or ARKit.
 - No Unity, no browser or HTTPS, no code copied from other projects, no keyboard or mouse hooks.
 - Following an object runs on the PC (`ObjectTracker`, `FollowControl`, `ObjectFollower`); meanwhile the phone's yaw and pitch stand still. In doubt it loses the object; it must never move on to another one. Try changes with `--track-dry` and look at "on something else".
 - Following is put away since 2.2.1: its button is hidden (`CamViewModel.TRACKING`, `CamModel.trackingOffered`). See `docs/ARSIP-TRACK.md` before going on with it.

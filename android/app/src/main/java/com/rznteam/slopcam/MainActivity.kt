@@ -63,7 +63,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             if (!vm.device.decoder) UnsupportedScreen()
             else {
-                if (vm.pairing == null) PairingScreen(vm::pair) else Camera()
+                if (vm.checking) DeviceScan(vm.device, vm.walk, !vm.checkedBefore, vm::checked)
+                else if (vm.pairing == null) PairingScreen(vm::pair) else Camera()
                 vm.offered?.let { p -> AskToPair(p, { vm.offered = null; vm.pair(p) }, { vm.offered = null }) }
             }
         }
@@ -89,12 +90,13 @@ class MainActivity : ComponentActivity() {
         var shot by remember { mutableStateOf<Uri?>(null) }
         val thumbnail by thumbnailOf(vm.lastSaved, 200)
         val ui = CamUi(vm.link, vm.pc, vm.pairing?.name ?: "PC", vm.shownFps, vm.ping, vm.aspect, vm.device, vm.gyroOn, vm.shake, vm.dolly,
-            vm.zoom, vm.photoMode, thumbnail, vm.note, vm.calibrating, vm.transfer, vm.settings, vm.filmed, vm.slow, vm.tracking, vm.scan, vm.traits, vm.look, vm.walk)
+            vm.zoom, vm.photoMode, thumbnail, vm.note, vm.calibrating, vm.transfer, vm.settings, vm.filmed, vm.slow, vm.tracking, vm.scan, vm.traits, vm.look, vm.walk, vm.walkMode)
         val actions = remember {
             object : CamActions {
                 override fun toggleGyro() = vm.toggleGyro()
                 override fun center() = vm.center()
                 override fun toggleWalk() = this@MainActivity.toggleWalk()
+                override fun nextWalkScale() = vm.change(vm.settings.copy(walkScale = WalkScales.firstOrNull { it > vm.settings.walkScale + 0.01f } ?: WalkScales.first()))
                 override fun setShake(shake: Shake) = vm.chooseShake(shake)
                 override fun toggleDolly() = vm.toggleDolly()
                 override fun toggleFreecam() = vm.toggleFreecam()

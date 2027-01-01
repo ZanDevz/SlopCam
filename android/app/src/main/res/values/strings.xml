@@ -59,9 +59,29 @@
     <string name="tilt_hint">With Gyro on, the camera leans as far as the phone</string>
     <string name="stabilizer_hint">Takes the trembling out of your hand</string>
     <string name="set_speed_hint">This game\'s freecam cannot fly faster than usual.</string>
-    <string name="note_walk_on">Walk around: the game\'s camera goes where your phone goes.</string>
+    <string name="note_walk_on">Walk, crouch or stand on tiptoe: the game\'s camera goes along.</string>
     <string name="note_walk_lost">AR Walk cannot make out the room. Point the phone\'s back camera at something bright with a pattern, not at a plain wall, and keep it uncovered.</string>
     <string name="note_walk_failed">AR Walk could not start. It needs the camera permission, and no other app may be using the camera.</string>
-    <string name="note_no_walk">Device Not Supported: this phone has no ARCore, so it cannot tell where it is in the room. The joystick and the gyro still work.</string>
-    <string name="walk_hint">Walk with the phone and the camera walks along, turning exactly as far as the phone. Gyro Speed does not count then.</string>
+    <string name="note_no_walk">Device Not Supported: this phone cannot tell where it is in the room, so AR Walk is locked. Joystick still works.</string>
+    <string name="walk_hint">In AR Walk: how far the camera goes for each of your steps. There it turns exactly as far as the phone, whatever Gyro Speed says.</string>
+    <string name="mode_joystick" translatable="false">Joystick</string>
+    <string name="walk_tracking" translatable="false">Tracking</string>
+    <string name="walk_lost" translatable="false">Lost</string>
+    <string name="walk_starting" translatable="false">Starting</string>
+    <string name="walk_steps" translatable="false">Steps</string>
+    <string name="scan_gyro">Turns the camera with the phone</string>
+    <string name="scan_no_gyro">Missing. Turn with the Look joystick</string>
+    <string name="scan_tilt">Tilts the camera with the phone</string>
+    <string name="scan_no_tilt">Missing. The camera stays level</string>
+    <string name="scan_asking">Checking…</string>
+    <string name="scan_arcore">Knows where the phone is in the room</string>
+    <string name="scan_arcore_install">Supported, but not installed or too old</string>
+    <string name="scan_no_arcore">Not supported by this phone</string>
+    <string name="scan_depth">Found. AR Walk works without one, too</string>
+    <string name="scan_no_depth">None, and none is needed</string>
+    <string name="scan_joystick">Ready: fly with the joystick</string>
+    <string name="scan_walk">Ready: walk, crouch and stand on tiptoe with the phone</string>
+    <string name="scan_walk_install">Tap AR Walk in the camera to install ARCore</string>
+    <string name="scan_walk_locked">Device Not Supported. Only Joystick works on this phone</string>
+    <string name="scan_continue">Continue</string>
 </resources>

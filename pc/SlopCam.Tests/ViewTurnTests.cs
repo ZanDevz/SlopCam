@@ -51,6 +51,25 @@ public class ViewTurnTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>Going round the upright axis looks like a turn to the side and the picture going round, and how much of each tells how far up the camera looks.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-15)]
+    [InlineData(-50)]
+    [InlineData(35)]
+    [InlineData(-131)] // upside down
+    public void A_turn_to_the_side_tells_how_far_up_the_camera_looks(double at)
+    {
+        foreach (double by in new[] { 2.5, -2.5 })
+        {
+            var turn = ViewTurn.Between(Look(30, at, 0, 1, 1), Look(30 + by, at, 0, 1, 2), 70, 16.0 / 9);
+            Assert.NotNull(turn);
+            double seen = Math.Atan2(-turn.Value.Roll * Math.Sign(by), turn.Value.Yaw * Math.Sign(by)) * 180 / Math.PI;
+            output.WriteLine($"{at} turned by {by}: {turn.Value.Yaw:0.00} {turn.Value.Pitch:0.00} {turn.Value.Roll:0.00}, so {seen:0.0}");
+            Assert.InRange(seen, at - 4, at + 4);
+        }
+    }
+
     [Fact]
     public void Says_nothing_about_pictures_that_do_not_belong_together() =>
         Assert.Null(ViewTurn.Between(Look(30, -8), Look(140, 20), 70, 16.0 / 9));

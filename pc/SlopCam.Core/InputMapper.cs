@@ -73,7 +73,7 @@ public sealed class InputMapper(IInputSink sink)
     public GameTraits Traits
     {
         get => _traits;
-        set { _roll.Release(); _traits = value; }
+        set { _roll.Release(); _traits = value; _pitch.Ends = !value.Newest && (value.Toggle != null || value.Tilts); } // nobody knows what one is like that was never scanned
     }
     GameTraits _traits = new();
     RollKeeper _roll = new(sink.Key);
@@ -130,7 +130,8 @@ public sealed class InputMapper(IInputSink sink)
             _hasBaseline = true;
             // "Center" starts to count anew. That must end at the horizon even if the camera is not where it is believed to
             // be, so it goes by way of the ground, the one place that is certain.
-            if (known && _left is null) _pitch.Forget(); else _pitch.Swing();
+            // Where there is no such place, it was seen lately, or a look around tells.
+            if (known && _left is null && (_pitch.Ends || _clock - _sawPitchAt > Fresh)) LookAgain(); else _pitch.Swing();
             _left = null;
             // The next packet scrolls to where the phone is, also when it zoomed while the connection was gone.
             if (WantsRight(next)) SetRight(true);
@@ -214,20 +215,24 @@ public sealed class InputMapper(IInputSink sink)
     CameraPath _yawWas = new(0), _pitchWas = new(0);
     double _clock, _sawYaw, _sawPitch, _flewAt = double.NegativeInfinity;
     bool _gap = true;
-    /// <summary>Whether it is worth looking: later on only where the game cannot be counted.</summary>
-    public bool WantsTurns => _follow is null && Tuning.PerPicture && _fps > 70;
+    /// <summary>Whether it is worth looking.</summary>
+    public bool WantsTurns => _follow is null;
+    /// <summary>Whether how far the game turns is to be learned: only where its pictures cannot be counted.</summary>
+    bool Learns => _follow is null && Tuning.PerPicture && _fps > 70;
 
     /// <summary>The game's picture shows that the camera turned by so much since the last call.</summary>
     /// <param name="age">How long ago the game drew the newer picture, in seconds.</param>
     /// <param name="turn">Null if the pictures did not tell.</param>
     /// <param name="joined">Whether the older picture is the newer one of the last call.</param>
-    public void Turned((double Yaw, double Pitch)? turn, double age, bool joined)
+    /// <param name="since">Seconds between the two pictures.</param>
+    public void Turned((double Yaw, double Pitch, double Roll)? turn, double age, bool joined, double since = 0.03)
     {
-        if (Trace.On) Trace.Write($"turned {turn?.Yaw ?? 999:0.000} {turn?.Pitch ?? 999:0.000} at {_clock - age:0.000} now {_clock:0.000} joined {(joined ? 1 : 0)} path {_yawWas.At(_clock - age):0.000} {_pitchWas.At(_clock - age):0.000} phone {_now.Yaw:0.000} {_now.Pitch:0.000} looks {_pitch.Looks:0.00} known {(_pitch.Known ? 1 : 0)} fps {_fps:0.0} turns {Turns:0.00} fov {Fov:0.0} leans {Leans:0.0} flew {Math.Min(99, _clock - _flewAt):0.0}");
+        if (turn is { } t) SeePitch(t.Yaw, t.Pitch, t.Roll, _clock - age, since);
+        if (Trace.On) Trace.Write($"turned {turn?.Yaw ?? 999:0.000} {turn?.Pitch ?? 999:0.000} {turn?.Roll ?? 999:0.000} at {_clock - age:0.000} now {_clock:0.000} joined {(joined ? 1 : 0)} path {_yawWas.At(_clock - age):0.000} {_pitchWas.At(_clock - age):0.000} phone {_now.Yaw:0.000} {_now.Pitch:0.000} looks {_pitch.Looks:0.00} known {(_pitch.Known ? 1 : 0)} fps {_fps:0.0} turns {Turns:0.00} fov {Fov:0.0} leans {Leans:0.0} flew {Math.Min(99, _clock - _flewAt):0.0}");
         bool first = !joined || _gap;
         _gap = true;
         // Flying moves the things in the picture, too, and following measures by itself.
-        if (!_hasBaseline || !WantsTurns || !_pitch.Known || _clock - _flewAt < 0.8 || turn is not var (yaw, pitch)) return;
+        if (!_hasBaseline || !Learns || !_pitch.Known || _clock - _flewAt < 0.8 || turn is not var (yaw, pitch, _)) return;
         _gap = false;
         double at = _clock - age;
         double a = Leans * Math.PI / 180;
@@ -239,6 +244,60 @@ public sealed class InputMapper(IInputSink sink)
         if (Late.Measured > before && ++_sure >= 2) Settle();
     }
     int _sure;
+
+    // Where the camera looks, seen from the game's pictures. Turning to the side goes round the world's upright axis. A level camera
+    // sees that as a turn to the side only, one that looks straight down as the picture going round, and every other one as some of both.
+
+    const double Certain = 70, Agree = 0.9, Small = 3; // square degrees of turning seen; how well it must agree; what is not worth a correction
+    const double Fresh = 12; // seconds for which what was seen stays good enough for "center"
+    readonly Queue<(double At, double Looks, double Leans)> _looked = new();
+    double _offX, _offY, _offSure, _sawPitchAt = double.NegativeInfinity;
+    double _around, _aroundYaw; // seconds since it began to look around, and how far it is turned by that
+    const double Around = 1.5, AroundBy = 42; // seconds for there and back; degrees
+    const int Arounds = 3; // times, and then it must go on without
+
+    void LookAgain() { _pitch.Forget(); _around = 0; ForgetSeen(); _looked.Clear(); }
+    void ForgetSeen() => _offX = _offY = _offSure = 0;
+
+    void SeePitch(double yaw, double pitch, double roll, double at, double since)
+    {
+        if (!_hasBaseline || _follow != null || (_pitch.Ends && !_pitch.Known) || Math.Abs(_now.MoveX) + Math.Abs(_now.MoveY) + Math.Abs(_now.MoveZ) > 0.3) return;
+        double late = at - Late.Seconds, asked = _yawWas.At(late) - _yawWas.At(late - since);
+        if (Math.Abs(asked) < 0.35 || _looked.Count == 0 || _looked.Peek().At > late - since) return;
+        var then = _looked.Last(l => l.At <= late); var before = _looked.Last(l => l.At <= late - since);
+        double a = then.Leans * Math.PI / 180, way = Math.Sign(asked);
+        double side = way * (yaw * Math.Cos(a) + pitch * Math.Sin(a)), round = -way * (roll - (then.Leans - before.Leans));
+        double sure = side * side + round * round, off = Math.Atan2(round, side) - then.Looks * Math.PI / 180;
+        if (sure < 0.2) return;
+        const double memory = 0.97; // a second or so of turning
+        (_offX, _offY, _offSure) = (_offX * memory + sure * Math.Cos(off), _offY * memory + sure * Math.Sin(off), _offSure * memory + sure);
+        if (_offSure < Certain || Math.Sqrt(_offX * _offX + _offY * _offY) < Agree * _offSure) return;
+        double by = Math.Atan2(_offY, _offX) * 180 / Math.PI;
+        _sawPitchAt = _clock;
+        if (_pitch.Known && Math.Abs(by) < Small) return;
+        Trace.Write($"seen: the camera looks {by:0.0} further up than believed{(_pitch.Known ? "" : ", and that is the first look")}");
+        if (_pitch.Known) _pitch.Off(by); else _pitch.Found(by);
+        foreach (var _ in Enumerable.Range(0, _looked.Count)) { var l = _looked.Dequeue(); _looked.Enqueue(l with { Looks = l.Looks + by }); }
+        ForgetSeen();
+    }
+
+    /// <summary>Turns to the side and back again, for <see cref="SeePitch"/> to see something.</summary>
+    void LookAround(double dt)
+    {
+        double goal = 0;
+        if (!_pitch.Known)
+        {
+            _around += dt;
+            double s = Math.Sin(_around / Around * Math.PI);
+            goal = AroundBy * s * s;
+            if (_around > Around * Arounds + 0.3) { Trace.Write($"looked around and saw nothing"); _pitch.Found(-15); } // where a player usually looks
+        }
+        double by = goal - _aroundYaw;
+        if (by == 0) return;
+        if (_pitch.Known) by = Math.Sign(by) * Math.Min(Math.Abs(by), 90 * dt);
+        _aroundYaw += by;
+        TurnBy(by);
+    }
 
     /// <summary>Makes up for what was found.</summary>
     void Settle()
@@ -266,6 +325,7 @@ public sealed class InputMapper(IInputSink sink)
         // A game that needs the right button for turning gets it first, or the way down to the ground would be lost.
         if (!_pitch.Known && _now.Flags.HasFlag(ControlFlags.HoldRight)) SetRight(true);
         double counts = CountsPerDegree;
+        if (!_pitch.Ends) LookAround(dt);
         TipBy(_pitch.Step((_follow?.Pitch ?? _left ?? _now.Pitch) + UsualTilt, -_tilt.Coming / counts / PitchRatio, dt));
         _pace += (_turned / dt - _pace) * (1 - Math.Exp(-dt / 0.04));
         _turned = 0;
@@ -279,6 +339,8 @@ public sealed class InputMapper(IInputSink sink)
         _walk.Step(dt, _yawWas.Now - looked, _pitch.Looks, Leans, _keys, WalkKeeper.FullSpeed * _flies * (_down.Contains(Key.Shift) ? _traits.SlowBy : 1));
         _pitchWas.Turn(-dy / counts / PitchRatio, dt, Tuning.LagSeconds, _clock);
         if (_down.Count > 0) _flewAt = _clock;
+        _looked.Enqueue((_clock, _pitch.Looks, Leans));
+        while (_looked.Peek().At < _clock - 1) _looked.Dequeue();
         if (_traits.Tilts) _roll.Step(_now.Roll, _traits.TiltRate / Tuning.Slowdown(Fov), _traits.Level, Tuning.LagSeconds, Fps, dt);
         // Letting go any earlier would cut off the last bit of the movement.
         if (_rightDown && !WantsRight(_now) && !_pitch.Swinging && _turn.Settled && _tilt.Settled) SetRight(false);
@@ -339,12 +401,14 @@ public sealed class InputMapper(IInputSink sink)
         (_turn, _tilt) = (new(), new());
         _hasBaseline = false;
         _pace = _turned = 0;
+        _aroundYaw = _around = 0;
+        ForgetSeen();
     }
 
     /// <summary>The freecam was just switched on, at the normal field of view.</summary>
     public void FreshFreecam() { ReleaseAll(); (_roll, _zoomed, _zoomShift, _travelled, _flies) = (new(sink.Key), 0, 0, 10, 1); ForgetPitch(); (_turns, _sure) = (1, 0); }
     /// <summary>Look at the ground once more before the phone goes on, because nobody knows any longer where the camera looks.</summary>
-    public void ForgetPitch() => _pitch.Forget();
+    public void ForgetPitch() => LookAgain();
 
     bool WantsRight(in ControlState s) =>
         (_follow != null || s.Flags.HasFlag(ControlFlags.Aim)) && s.Flags.HasFlag(ControlFlags.HoldRight);

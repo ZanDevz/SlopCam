@@ -9,8 +9,9 @@ struct SlopCamApp: App {
         WindowGroup {
             ZStack {
                 Color.black.ignoresSafeArea()
-                if model.pairing == nil { PairingView(onPaired: model.pair) } else { CameraView(model: model) }
-                if model.pairing != nil, model.intro { IntroView { model.intro = false } }
+                if model.checking { DeviceScanView(model: model) }
+                else if model.pairing == nil { PairingView(onPaired: model.pair) } else { CameraView(model: model) }
+                if !model.checking, model.pairing != nil, model.intro { IntroView { model.intro = false } }
             }
             .preferredColorScheme(.dark)
             .statusBarHidden()

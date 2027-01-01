@@ -1,6 +1,7 @@
 package com.rznteam.slopcam
 
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -36,7 +37,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
+import java.util.Locale
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,13 +83,19 @@ data class CamUi(
     val filmed: Float = aspect, val slow: Boolean = false, val tracking: Tracking = Tracking.OFF,
     val scan: Scan = Scan(), val traits: Traits = Traits(), val look: PhotoLook = PhotoLook.ORIGINAL,
     val walk: Walk = Walk.OFF,
+    /** The phone walks through the game instead of the joysticks flying. */
+    val walkMode: Boolean = false,
 )
+
+/** How far the camera goes for each metre walked, one tap after the other. */
+val WalkScales = listOf(1f, 1.5f, 2f, 3f, 5f)
 
 /** Everything it can do. */
 interface CamActions {
     fun toggleGyro()
     fun center()
     fun toggleWalk()
+    fun nextWalkScale()
     fun setShake(shake: Shake)
     fun toggleDolly()
     fun toggleFreecam()
@@ -143,9 +156,10 @@ fun CameraScreen(ui: CamUi, act: CamActions, trayOpen: Boolean = false, wheelOpe
         }
         Row(Modifier.safeTop().height(TopBar).fillMaxWidth().padding(horizontal = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             LivePill(ui, Modifier)
-            GyroSwitch(ui, Modifier, act::toggleGyro)
+            if (ui.walkMode) WalkPill(ui) else GyroSwitch(ui, Modifier, act::toggleGyro)
             Row(verticalAlignment = Alignment.CenterVertically) { ShapeButton(ui, act); SettingsButton(act) }
         }
+        ControlModes(ui, Modifier.align(Alignment.TopCenter).safeTop().padding(top = TopBar), act::toggleWalk)
         Message(ui, act)
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
             if (ready) {
@@ -157,8 +171,9 @@ fun CameraScreen(ui: CamUi, act: CamActions, trayOpen: Boolean = false, wheelOpe
                         } else Spacer(Modifier)
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             if (CamViewModel.TRACKING) RoundButton(R.drawable.ic_track, stringResource(R.string.track), Modifier.alpha(dim), ui.tracking != Tracking.OFF, act::toggleTracking)
-                            RoundButton(R.drawable.ic_walk, stringResource(R.string.walk), Modifier.alpha(if (ui.walk == Walk.UNSUPPORTED) 0.4f else if (ui.walk == Walk.STARTING || ui.walk == Walk.LOST) 0.7f else 1f), ui.walk >= Walk.STARTING, act::toggleWalk)
-                            Lift(stringResource(R.string.rise), stringResource(R.string.sink), Modifier.alpha(dim), act::lift)
+                            // Crouching and standing on tiptoe does the same with the phone.
+                            if (ui.walkMode) WalkScale(ui.settings.walkScale, act::nextWalkScale)
+                            else Lift(stringResource(R.string.rise), stringResource(R.string.sink), Modifier.alpha(dim), act::lift)
                         }
                     }
                 }
@@ -210,6 +225,41 @@ private fun Controls(ui: CamUi, act: CamActions, dim: Float) {
 private fun Stick(name: String, size: Dp, modifier: Modifier, onMove: (Float, Float) -> Unit) = Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
     Joystick(name, size = size, onMove = onMove)
     Label(name, Modifier.padding(top = 3.dp), Color.White.copy(alpha = 0.7f), 11.sp, lines = 1)
+}
+
+/** The two ways to use the app. Where the phone cannot tell where it is in the room, the second one is locked. */
+@Composable
+private fun ControlModes(ui: CamUi, modifier: Modifier, onToggle: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    Row(modifier.clip(CircleShape).background(Look.Glass).padding(3.dp)) {
+        listOf(false to R.string.mode_joystick, true to R.string.walk).forEach { (walking, name) ->
+            val on = ui.walkMode == walking; val locked = walking && ui.walk <= Walk.UNSUPPORTED
+            val fill by animateColorAsState(if (on) Color.White else Color.Transparent, label = "mode")
+            Row(Modifier.clip(CircleShape).background(fill).clickable(role = Role.Tab) { if (!on) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onToggle() } }
+                .semantics { selected = on }.alpha(if (locked) 0.5f else 1f).width(112.dp).padding(vertical = 8.dp), Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+                val ink = if (on) Color.Black else Color.White
+                Icon(if (locked) R.drawable.ic_lock else if (walking) R.drawable.ic_walk else R.drawable.ic_joystick, 17.dp, ink)
+                Label(stringResource(name), color = ink, size = 13.sp, weight = FontWeight.SemiBold, lines = 1)
+            }
+        }
+    }
+}
+
+/** Whether the phone knows where it is at this moment. */
+@Composable
+private fun WalkPill(ui: CamUi) = Row(Modifier.clip(CircleShape).background(Look.Glass).padding(horizontal = 11.dp, vertical = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+    Box(Modifier.size(7.dp).clip(CircleShape).background(when (ui.walk) { Walk.ON -> Look.Green; Walk.LOST -> Look.Red; else -> Look.Amber }))
+    Label(stringResource(when (ui.walk) { Walk.ON -> R.string.walk_tracking; Walk.LOST -> R.string.walk_lost; Walk.STARTING -> R.string.walk_starting; else -> R.string.standby }), size = 12.sp, lines = 1)
+}
+
+/** How large the steps are; every tap takes the next size. */
+@Composable
+private fun WalkScale(scale: Float, onClick: () -> Unit) {
+    val label = stringResource(R.string.set_walk)
+    Column(Modifier.size(50.dp).clip(CircleShape).background(Look.Glass).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = label }, Arrangement.Center, Alignment.CenterHorizontally) {
+        Label(if (scale % 1f < 0.05f) "${scale.toInt()}×" else String.format(Locale.US, "%.1f×", scale), size = 15.sp, weight = FontWeight.SemiBold, lines = 1)
+        Label(stringResource(R.string.walk_steps), size = 9.5.sp, lines = 1)
+    }
 }
 
 /** Whether moving the phone turns and tilts the camera. */
@@ -305,7 +355,7 @@ private fun BoxScope.Message(ui: CamUi, act: CamActions) {
     val offer = connected && (ui.pc == PcState.FREECAM_OFF || ui.pc == PcState.FREECAM_MISSING) && !ui.calibrating
     val hint = note.takeUnless { offer && ui.note == Note.FREECAM_FIRST }
     val shown = hint ?: text ?: return
-    Column(Modifier.align(Alignment.TopCenter).safeTop().padding(top = TopBar + 12.dp, start = 24.dp, end = 24.dp).widthIn(max = 340.dp)
+    Column(Modifier.align(Alignment.TopCenter).safeTop().padding(top = TopBar + 54.dp, start = 24.dp, end = 24.dp).widthIn(max = 340.dp)
         .clip(RoundedCornerShape(18.dp)).background(Color(0xCC1C1C1E)).padding(horizontal = 18.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         if (hint == null && connected && ui.pc == PcState.FREECAM_CHECKING) Label(stringResource(R.string.processing), Modifier.padding(bottom = 4.dp), Look.Amber, 15.sp, FontWeight.SemiBold)
@@ -422,6 +472,39 @@ fun AskToPair(p: Pairing, onYes: () -> Unit, onNo: () -> Unit) = Box(Modifier.fi
         Pill(stringResource(R.string.ask_pair_yes), onYes)
         Label(stringResource(R.string.ask_pair_no), Modifier.padding(top = 4.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onNo).padding(horizontal = 18.dp, vertical = 11.dp), size = 15.sp)
     }
+}
+
+/**
+ * What this phone can do, before anything else. The first time it waits to be read, afterwards it only flashes by.
+ * Whatever is missing is locked from then on, and it says what works instead.
+ */
+@Composable
+fun DeviceScan(device: Device, walk: Walk, wait: Boolean, onDone: () -> Unit) {
+    val known = walk != Walk.CHECKING
+    LaunchedEffect(known) { if (known && !wait) { delay(1300); onDone() } }
+    Column(Modifier.fillMaxSize().background(Color.Black).then(if (known && !wait) Modifier.clickable(onClick = onDone) else Modifier).safeDrawingPadding().verticalScroll(rememberScrollState()).padding(28.dp),
+        Arrangement.Center, Alignment.CenterHorizontally) {
+        Label(if (known) "Device Scan" else stringResource(R.string.processing), size = 26.sp, weight = FontWeight.SemiBold)
+        Label(listOf(Build.MANUFACTURER.replaceFirstChar { it.uppercase() }, Build.MODEL).joinToString(" "), Modifier.padding(top = 4.dp, bottom = 20.dp), Look.Quiet, 14.sp, align = TextAlign.Center)
+        Column(Modifier.widthIn(max = 360.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Look.Raised).padding(vertical = 6.dp)) {
+            Found("Gyro", stringResource(if (device.gyro) R.string.scan_gyro else R.string.scan_no_gyro), device.gyro)
+            Found("Tilt Sensor", stringResource(if (device.tilt) R.string.scan_tilt else R.string.scan_no_tilt), device.tilt)
+            Found("ARCore", stringResource(when (walk) { Walk.CHECKING -> R.string.scan_asking; Walk.UNSUPPORTED -> R.string.scan_no_arcore; Walk.INSTALL -> R.string.scan_arcore_install; else -> R.string.scan_arcore }), if (known) walk > Walk.UNSUPPORTED else null)
+            Found("Depth Camera (ToF)", stringResource(if (device.depth) R.string.scan_depth else R.string.scan_no_depth), if (device.depth) true else null)
+        }
+        Column(Modifier.padding(top = 14.dp).widthIn(max = 360.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Look.Raised).padding(vertical = 6.dp)) {
+            Found("Joystick", stringResource(R.string.scan_joystick), true)
+            Found("AR Walk", stringResource(when (walk) { Walk.CHECKING -> R.string.scan_asking; Walk.UNSUPPORTED -> R.string.scan_walk_locked; Walk.INSTALL -> R.string.scan_walk_install; else -> R.string.scan_walk }), if (known) walk > Walk.UNSUPPORTED else null)
+        }
+        if (wait) Box(Modifier.padding(top = 14.dp).alpha(if (known) 1f else 0.35f)) { Pill(stringResource(R.string.scan_continue)) { if (known) onDone() } }
+    }
+}
+
+/** One line of it. Null: neither good nor bad. */
+@Composable
+private fun Found(name: String, says: String, good: Boolean?) = Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+    Label(when (good) { true -> "✓"; false -> "✕"; null -> "–" }, Modifier.width(18.dp), when (good) { true -> Look.Green; false -> Look.Red; null -> Look.Quiet }, 17.sp, FontWeight.SemiBold, TextAlign.Center, 1)
+    Column { Label(name, size = 15.sp, weight = FontWeight.SemiBold); Label(says, color = Look.Quiet, size = 13.sp) }
 }
 
 /** This phone cannot show the picture at all, so nothing else would work either. */

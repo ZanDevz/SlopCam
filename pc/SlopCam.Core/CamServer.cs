@@ -52,9 +52,10 @@ public sealed class CamServer : IAsyncDisposable
     public Tuning? Tuning
     {
         get => _tuning;
-        set { lock (_inputGate) { _tuning = value; _mapper.Tuning = value ?? new(); _mapper.ForgetPitch(); } }
+        set { lock (_inputGate) { _tuning = value; _mapper.Tuning = ToUse; _mapper.ForgetPitch(); } }
     }
     Tuning? _tuning;
+    Tuning ToUse => Freecam?.Traits.Newest == true ? Tuning.Newest : _tuning ?? new();
     /// <summary>Raised with freshly measured values, so that they can be kept.</summary>
     public event Action<Tuning>? Calibrated;
     /// <summary>Whether a freecam that was never measured is measured as soon as it is found.</summary>
@@ -105,7 +106,7 @@ public sealed class CamServer : IAsyncDisposable
             if (Freecam.State != FreecamState.On) Follower?.Stop();
             lock (_inputGate)
             {
-                if (Freecam.State == FreecamState.On) { _mapper.Traits = Freecam.Traits; _mapper.FreshFreecam(); } else ReleaseLocked();
+                if (Freecam.State == FreecamState.On) { _mapper.Traits = Freecam.Traits; _mapper.Tuning = ToUse; _mapper.FreshFreecam(); } else ReleaseLocked();
             }
             if (Freecam.State == FreecamState.On) Video!.Room = Freecam.Traits.Tilts ? VideoPipeline.RoomToShake : VideoPipeline.RoomToLean;
             Changed?.Invoke();
@@ -416,7 +417,7 @@ public sealed class CamServer : IAsyncDisposable
     async Task ThenMeasureAsync(Task found)
     {
         await found;
-        if (!MeasureByItself || _tuning != null || _measured || Freecam.State != FreecamState.On) return;
+        if (!MeasureByItself || _tuning != null || Freecam.Traits.Newest || _measured || Freecam.State != FreecamState.On) return;
         _measured = true; // once; if it does not work out, there is the button
         await CalibrateAsync();
     }
@@ -508,7 +509,7 @@ public sealed class CamServer : IAsyncDisposable
         var clock = Stopwatch.StartNew();
         var turn = ViewTurn.Between(before, after, fov, (double)area.Width / Math.Max(1, area.Height));
         lock (_inputGate)
-            if (Math.Abs(_mapper.Fov - fov) < 0.1) _mapper.Turned(turn, age + clock.Elapsed.TotalSeconds + Lateness.Copying, joined);
+            if (Math.Abs(_mapper.Fov - fov) < 0.1) _mapper.Turned(turn, age + clock.Elapsed.TotalSeconds + Lateness.Copying, joined, since);
     }
 
     void Release() { lock (_inputGate) ReleaseLocked(); }
@@ -548,7 +549,7 @@ public sealed class CamServer : IAsyncDisposable
         VideoState.Starting => "starting",
         VideoState.Failed => VideoPipeline.FindFfmpeg() is null ? "noffmpeg" : Video.Encoder is null ? "unsupported" : "failed",
         _ => "waiting",
-    }, _game.Exists, _game.Focused, _inputEnabled, Video.Encoder, _calibration, _tuning != null,
+    }, _game.Exists, _game.Focused, _inputEnabled, Video.Encoder, _calibration, _tuning != null || Freecam.Traits.Newest,
         Freecam.State.ToString().ToLowerInvariant(), Clips.Current?.Stage.ToString().ToLowerInvariant() ?? "off", ShiftNow(), Math.Round(Video.Shown, 4),
         Follower.State.ToString().ToLowerInvariant(), LooksNow().Yaw, LooksNow().Pitch,
         Freecam.Scan.Step, Freecam.Scan.Key, Freecam.Scan.Part, Freecam.Traits.Toggle is { } k ? $"Shift+{k}" : "", Freecam.Traits.Tilts, Freecam.Traits.SlowBy < 1, Freecam.Traits.Faster);

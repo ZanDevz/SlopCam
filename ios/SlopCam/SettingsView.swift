@@ -8,11 +8,8 @@ struct SettingsView: View {
         Form {
             Section(text("set_motion")) {
                 if model.walk != .unsupported {
-                    Toggle(isOn: $model.settings.walk) {
-                        Text(text("walk"))
-                        Text(text("walk_hint")).font(.footnote).foregroundColor(.secondary)
-                    }
-                    if model.settings.walk { amount("set_walk", $model.settings.walkScale, 0.5...3) { String(format: "%.1f×", $0) } }
+                    amount("set_walk", $model.settings.walkScale, 0.5...5) { String(format: "%.1f×", $0) }
+                    Text(text("walk_hint")).font(.footnote).foregroundColor(.secondary)
                 }
                 if model.hasGyro { amount("set_gyro", $model.settings.gyro, 0.2...4) { String(format: "%.1f×", $0) } }
                 else { Text(text("note_no_gyro")).font(.footnote).foregroundColor(Look.red) }

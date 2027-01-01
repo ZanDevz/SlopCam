@@ -56,8 +56,8 @@ fun SettingsSheet(s: Settings, device: Device, traits: Traits, calibrated: Boole
 fun SettingsContent(s: Settings, device: Device, traits: Traits, calibrated: Boolean, onChange: (Settings) -> Unit, onCalibrate: () -> Unit, onTurn: () -> Unit, onForget: () -> Unit) {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Heading(stringResource(R.string.set_motion))
-        if (device.gyro) Toggle(stringResource(R.string.walk), stringResource(R.string.walk_hint), s.walk) { onChange(s.copy(walk = it)) }
-        if (device.gyro && s.walk) Amount(stringResource(R.string.set_walk), s.walkScale, 0.5f..3f, times(s.walkScale)) { onChange(s.copy(walkScale = it)) }
+        if (device.gyro) Amount(stringResource(R.string.set_walk), s.walkScale, 0.5f..5f, times(s.walkScale)) { onChange(s.copy(walkScale = it)) }
+        if (device.gyro) Label(stringResource(R.string.walk_hint), color = Look.Quiet, size = 13.sp)
         if (device.gyro) Amount(stringResource(R.string.set_gyro), s.gyro, 0.2f..4f, times(s.gyro)) { onChange(s.copy(gyro = it)) }
         else Label(stringResource(R.string.note_no_gyro), color = Look.Red, size = 13.sp)
         Amount(stringResource(R.string.set_drag), s.drag, 0.2f..4f, times(s.drag)) { onChange(s.copy(drag = it)) }

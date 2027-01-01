@@ -13,11 +13,12 @@
 - Aplikasi sungguhan di PC dan HP, tanpa browser dan tanpa HTTPS
 - **Scan dulu, baru freecam**: SlopCam mencoba tombol yang biasa dipakai game (Shift+P, Shift+Z, Shift+X, dan lainnya), lalu mengecek apakah freecam-nya bisa miring dan terbang lebih cepat. Freecam-nya kamu nyalakan sendiri? Tekan **Sudah menyala**, dan SlopCam memeriksanya dengan menggoyang kamera sedikit
 - Kontrol baru terbuka setelah freecam menyala, jadi kursor dan pemainmu tidak pernah bergerak sendiri
-- **AR Walk**: berjalanlah membawa HP, dan kamera di game ikut berjalan. Dekatkan HP ke "ban" mobil, jongkok, atau kelilingi mobilnya: kameranya ikut, dan berputar persis sejauh HP. Android memakai ARCore, iPhone memakai ARKit dengan LiDAR kalau ada. Gambar dari kamera HP tidak pernah keluar dari HP
+- **Dua mode, dipilih di atas gambar.** **Joystick**: terbang dengan joystick, menoleh dengan gyro. **AR Walk**: kamera game bergerak bersama HP-mu. Jalan, jongkok, jinjit, atau kelilingi mobilnya, dan kamera menoleh persis sejauh HP. Tombol **Steps** mengatur seberapa besar langkahmu di game. Android memakai ARCore, iPhone memakai ARKit dengan LiDAR kalau ada. Gambar dari kamera HP tidak pernah keluar dari HP
+- **Device Scan** saat aplikasi dibuka: memeriksa gyro, sensor miring, ARCore atau ARKit, dan kamera kedalaman (ToF atau LiDAR). Kalau HP tidak mendukung AR Walk, mode itu terkunci dan Joystick tetap bisa dipakai
 - **Satu joystick** untuk bergerak jauh; arah pandang dari HP-mu sendiri. Kalau gyro mati, muncul joystick kedua untuk memutar kamera
 - **Gyro**: HP tegak berarti kamera lurus ke depan, seperti kamera sungguhan. Tombol **Gyro On/Off** ada di atas. Tanpa gyro pun semuanya bisa dipakai
 - **Tilt**: miringkan HP, dan kamera game ikut miring, sampai terbalik sekalipun. Kalau freecam game itu tidak bisa miring, SlopCam memiringkan gambarnya
-- **Center**: kamera kembali lurus ke cakrawala. Ia menunduk ke tanah sebentar dulu, karena hanya di situ arahnya pasti
+- **Center**: kamera kembali lurus ke cakrawala
 - **Stabilizer**: getaran tangan tidak ikut terlihat
 - **Slow**: terbang dan memutar kamera pelan, seperti Shift di freecam. Kecepatan biasa dan pelannya bisa diatur sendiri
 - **Foto** dengan sembilan filter: Vivid, Dramatic, Mono, Silvertone, Noir, dan lainnya. Hasilnya dikirim ke galeri HP
@@ -27,7 +28,7 @@
 - Bentuk gambar: vertikal, horizontal, kotak, atau Auto yang mengikuti jendela Roblox di PC
 - Untuk HP biasa sampai kencang: **Auto** memilih kualitas yang sanggup diputar HP-mu. Fitur yang tidak didukung diberi tanda **Device Not Supported**
 
-Begitu freecam menyala, kamera menunduk ke tanah sekitar satu detik lalu naik lagi. Itu disengaja: game tidak memberi tahu arah kameranya, jadi SlopCam mencarinya dulu.
+Begitu freecam menyala, kamera menoleh ke samping lalu kembali, sekitar satu detik. Itu disengaja: game tidak memberi tahu arah kameranya, jadi SlopCam melihatnya dari gambar. Di freecam lama, kamera menunduk ke tanah sebentar.
 
 ## Status
 
@@ -37,7 +38,7 @@ Begitu freecam menyala, kamera menunduk ke tanah sekitar satu detik lalu naik la
 | Aplikasi Android 10+ | Kode sambungan dan geraknya sudah mengendalikan freecam asli Roblox di Roblox Studio: 55 fps, dan kamera mengikuti gerakan. Jedanya sekarang sekitar 0,17 detik menurut simulasi, supaya gerakannya halus saat fps game naik-turun. Paling pas dengan Maximum Frame Rate 60 di pengaturan Roblox. Di satu HP fisik (Android 16, WiFi 2,4 GHz), gambarnya sekitar 52 fps tanpa crash. **Foto belum dipastikan sampai ke galeri HP fisik.** |
 | Aplikasi iPhone (iOS 16+) | Kodenya lengkap, tetapi **belum pernah dibangun atau dijalankan**, karena butuh Mac. Lihat di bawah. |
 
-AR Walk (2.3) sudah mengenali posisi di satu HP fisik (Android 16), tetapi jalannya kamera baru dites dengan freecam tiruan: meleset sekitar 10 cm saat berjalan dua meter. Di game Roblox sungguhan belum dicoba. Fitur mengikuti benda (Track) disimpan dulu; lihat [docs/ARSIP-TRACK.md](docs/ARSIP-TRACK.md).
+AR Walk, Center, dan arah kamera sudah dites dengan freecam terbaru Roblox di Roblox Studio, dengan gerakan HP tiruan: kamera datar dalam 0,2 sampai 2 derajat, dan jongkok, jinjit, maju, serta miring bergerak ke arah yang benar. Dengan HP sungguhan di game Roblox sungguhan belum dipastikan. Fitur mengikuti benda (Track) disimpan dulu; lihat [docs/ARSIP-TRACK.md](docs/ARSIP-TRACK.md).
 
 Encoder AMD dan Intel, dan game milik orang lain, belum diuji. Kalau ada yang tidak beres, buka issue.
 

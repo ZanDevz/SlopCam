@@ -23,7 +23,7 @@ struct Settings: Codable, Equatable {
     var speed = 1.0, slowSpeed = 0.25
     var holdRight = true, invertDrag = false, grid = false, tilt = true
     /// The camera goes where the phone goes in the room, and how far for each metre.
-    var walk = true, walkScale = 1.0
+    var walk = true, walkScale = 1.5 // most games build their cars and streets larger than life
     var shape = VideoShape.vertical, quality = Quality.auto, clip = ClipQuality.high
 }
 
@@ -74,6 +74,12 @@ final class CamModel: ObservableObject {
     @Published private(set) var mark: Mark?
     @Published private(set) var gyroOn = false
     @Published private(set) var walk = WalkTracker.isSupported ? Walk.off : .unsupported
+    /// The app works in one of two ways: the phone walks through the game, or the joysticks fly.
+    @Published private(set) var walkMode = false
+    /// True when the app was just opened: it first shows what this phone can do. Later on that goes away by itself.
+    @Published private(set) var checking = true
+    let checkedBefore = UserDefaults.standard.bool(forKey: "checked")
+    func checked() { checking = false; UserDefaults.standard.set(true, forKey: "checked") }
     private var walkFailed = false, walkTold = false // do not try again and again; say what it does once
     @Published private(set) var zoom: Float = 1
     @Published private(set) var thumbnail: UIImage?
@@ -300,19 +306,22 @@ final class CamModel: ObservableObject {
     }
 
     func toggleGyro() { if hasGyro { setGyro(!gyroOn) } else { show(.noGyro, seconds: 4) } }
-    private func setGyro(_ on: Bool) {
+    private func setGyro(_ on: Bool) { UserDefaults.standard.set(on, forKey: "gyro-on"); turnWithPhone(on) }
+    private func turnWithPhone(_ on: Bool) {
+        guard gyroOn != on else { return }
         gyroOn = on; motion.set(gyroOn: on)
         if on { motion.straightAhead() }
-        UserDefaults.standard.set(on, forKey: "gyro-on")
         applySettings()
-        tendWalk()
     }
 
     // MARK: Walking
 
     /// Starts and stops following the phone through the room, whatever just changed.
     private func tendWalk() {
-        let wanted = settings.walk && gyroOn && client != nil && !walkFailed && walk != .unsupported
+        walkMode = settings.walk && hasGyro && !walkFailed && walk != .unsupported
+        let gyro = UserDefaults.standard.object(forKey: "gyro-on") as? Bool ?? true
+        turnWithPhone(hasGyro && (walkMode || gyro)) // who walks with the phone turns with it, too
+        let wanted = walkMode && client != nil
         let gone = pc == .waitingForGame || pc == .freecamOff || pc == .freecamMissing // otherwise it is back in a moment
         guard wanted, !gone else { return stopWalking() }
         guard input.walker == nil, pc == .ready else { return }
@@ -334,7 +343,7 @@ final class CamModel: ObservableObject {
             walk = .on
             if !walkTold { walkTold = true; show(.walkOn, seconds: 5) } else if note == .walkLost { note = nil }
         case .lost: walk = .lost; show(.walkLost, seconds: 5)
-        case .failed: walkFailed = true; stopWalking(); show(.walkFailed, seconds: 5)
+        case .failed: walkFailed = true; tendWalk(); show(.walkFailed, seconds: 5)
         }
     }
 
@@ -348,10 +357,9 @@ final class CamModel: ObservableObject {
 
     func toggleWalk() {
         guard walk != .unsupported else { return show(.noWalk, seconds: 4.5) }
-        let on = input.walker == nil
-        walkFailed = false
+        let on = !walkMode
+        walkFailed = false; walkTold = false
         settings.walk = on
-        if on, !gyroOn { setGyro(true) }
         tendWalk()
     }
 

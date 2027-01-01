@@ -51,6 +51,7 @@ class ScreensTest {
         override fun toggleGyro() { calls += "gyro" }
         override fun center() { calls += "center" }
         override fun toggleWalk() { calls += "walk" }
+        override fun nextWalkScale() { calls += "steps" }
         override fun setShake(shake: Shake) { calls += "shake $shake" }
         override fun toggleDolly() { calls += "dolly" }
         override fun toggleFreecam() { calls += "freecam" }
@@ -95,7 +96,7 @@ class ScreensTest {
         }
     }
 
-    @Test fun live() = shoot("live") { CameraScreen(ui.copy(walk = Walk.ON, settings = Settings(grid = true)), act) { Picture(it) } }
+    @Test fun live() = shoot("live") { CameraScreen(ui.copy(walk = Walk.ON, walkMode = true, settings = Settings(grid = true)), act) { Picture(it) } }
 
     @Test fun zooming() = shoot("live_zoom") {
         CameraScreen(ui.copy(zoom = 1.7f, settings = Settings(grid = true)), act, wheelOpen = true) { Picture(it) }
@@ -108,6 +109,21 @@ class ScreensTest {
     @Test fun scanning() = shoot("freecam_scan") { CameraScreen(ui.copy(pc = PcState.FREECAM_CHECKING, scan = Scan("keys", "Shift+Z", 0.4f)), act) { Picture(it) } }
     @Test fun whatTheGameCanDo() = shoot("freecam_on") { CameraScreen(ui.copy(note = Note.FREECAM_ON, traits = Traits("Shift+P", tilts = true, slows = true)), act) { Picture(it) } }
     @Test fun filters() = shoot("photo_filters") { CameraScreen(ui.copy(photoMode = true, look = PhotoLook.DRAMATIC), act, looksOpen = true) { Picture(it) } }
+    @Test fun lockedWalk() = shoot("walk_locked") { CameraScreen(ui.copy(walk = Walk.UNSUPPORTED, note = Note.NO_WALK), act) { Picture(it) } }
+    @Test fun deviceScan() = shoot("device_scan") { DeviceScan(phone, Walk.OFF, true) {} }
+    @Test fun deviceScanWithout() = shoot("device_scan_locked") { DeviceScan(phone.copy(gyro = false), Walk.UNSUPPORTED, true) {} }
+
+    @Test fun theDeviceScanWaitsUntilItKnows() {
+        var walk by androidx.compose.runtime.mutableStateOf(Walk.CHECKING); var done = 0
+        compose.setContent { DeviceScan(phone, walk, true) { done++ } }
+        compose.onNodeWithText("Lanjut").performClick()
+        assertEquals(0, done)
+        walk = Walk.UNSUPPORTED; compose.waitForIdle()
+        compose.onNodeWithText("Device Not Supported", substring = true).assertExists()
+        compose.onNodeWithText("Lanjut").performClick()
+        assertEquals(1, done)
+    }
+
     @Test fun unsupportedPhone() = shoot("unsupported") { UnsupportedScreen() }
     @Test fun askBeforeALinkPairs() = shoot("ask_pair") { Box { CameraScreen(ui, act) { Picture(it) }; AskToPair(Pairing(listOf("192.168.1.7"), 1, ByteArray(16), "PC-STUDIO", ""), {}, {}) } }
     @Test @Config(qualifiers = "in-w392dp-h852dp-420dpi")
@@ -160,7 +176,8 @@ class ScreensTest {
         compose.setContent { CameraScreen(ui, act) { Box(it) } }
         compose.onNodeWithText("Center").performClick()
         compose.onNodeWithText("Gyro On").performClick()
-        compose.onNodeWithContentDescription("AR Walk").performClick()
+        compose.onNodeWithText("AR Walk").performClick()
+        compose.onNodeWithContentDescription("Walk Scale").assertDoesNotExist()
         compose.onNodeWithContentDescription("Look").assertDoesNotExist()
         compose.onNodeWithContentDescription("Slow").performClick()
         compose.onNodeWithContentDescription("Effects").performClick()
@@ -229,15 +246,20 @@ class ScreensTest {
 
     @Test fun oneJoystickIsEnoughWithTheGyro() {
         var photo by androidx.compose.runtime.mutableStateOf(false)
-        compose.setContent { CameraScreen(ui.copy(photoMode = photo, walk = Walk.ON), act) { Box(it) } }
+        compose.setContent { CameraScreen(ui.copy(photoMode = photo, walk = Walk.ON, walkMode = true), act) { Box(it) } }
         fun x(name: String) = compose.onNodeWithContentDescription(name).fetchSemanticsNode().boundsInRoot.center.x
         val middle = compose.onRoot().fetchSemanticsNode().boundsInRoot.center.x
         assertEquals(middle, x("Move"), 2f)
+        listOf("Up", "Down", "Look").forEach { compose.onNodeWithContentDescription(it).assertDoesNotExist() } // the phone does that
+        compose.onNodeWithText("Gyro On").assertDoesNotExist()
         photo = true; compose.waitForIdle()
         assertEquals(middle, x("Take Photo"), 2f)
         assertTrue(x("Move") < middle * 0.5f)
         compose.onNodeWithText("Center").performClick()
-        assertEquals(listOf("center"), act.calls)
+        compose.onNodeWithContentDescription("Walk Scale").performClick()
+        compose.onNodeWithText("AR Walk").performClick() // it is on already
+        compose.onNodeWithText("Joystick").performClick()
+        assertEquals(listOf("center", "steps", "walk"), act.calls)
     }
 
     @Test fun thePhotoButtonSitsBetweenTheJoysticks() {

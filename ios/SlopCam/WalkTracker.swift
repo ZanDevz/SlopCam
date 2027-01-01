@@ -41,6 +41,8 @@ final class WalkTracker: NSObject, ARSessionDelegate, @unchecked Sendable {
     struct Now { var side: Float = 0, up: Float = 0, ahead: Float = 0, sees = false }
 
     static var isSupported: Bool { ARWorldTrackingConfiguration.isSupported }
+    /// Only phones with LiDAR measure the room themselves.
+    static var hasLidar: Bool { ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) }
     static var hasLidar: Bool { ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) }
 
     private let session = ARSession(), queue = DispatchQueue(label: "cam-walk", qos: .userInteractive)
