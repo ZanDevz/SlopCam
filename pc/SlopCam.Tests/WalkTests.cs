@@ -176,6 +176,49 @@ public class WalkTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>
+    /// With Slow the keys stay down instead of being tapped: the freecam's slow key does it where that leaves about what was asked
+    /// for, and else the arrow keys. In one game Shift left a fiftieth, and somebody had made the freecam three times as fast before.
+    /// </summary>
+    [Theory]
+    [InlineData(0.25, 0.25, true, 1, 1.5)]
+    [InlineData(0.25, 0.25, false, 1, 0.5)]
+    [InlineData(0.02, 1, true, 3, 0.73)]
+    [InlineData(0.02, 1, true, 1, 0.73)]
+    public void Slow_is_even_and_stays_level(double shifted, double slowBy, bool faster, double flies, double stiff)
+    {
+        var traits = new GameTraits(Key.P, 90, LevelBy.DoubleTap, slowBy, faster) { Flies = flies, FlyStiff = stiff, Custom = flies > 1 };
+        // Without an end to push against and without pictures it has to guess, and 15 down is what it guesses.
+        var game = new Game(traits.Newest ? -15 : 0) { Shifted = shifted, Flies = flies, Stiff = stiff };
+        var map = new InputMapper(game) { Traits = traits, Fps = 60 };
+        double keys = 0, frame = 0;
+        int let = 0;
+        double Went(double from, double to, float speed)
+        {
+            double at = game.North; let = 0;
+            for (double t = from; t < to; t += 0.008)
+            {
+                map.Apply(new() { Epoch = 1, Flags = ControlFlags.Aim, Pitch = 10, MoveY = t > 7 ? 1 : 0, Speed = speed });
+                map.Glide(0.008);
+                if (t >= keys) { map.Tick(); keys += 0.033; if (!game.Down.Contains(Key.W)) let++; }
+                while (frame <= t) { game.Frame(); frame += 1 / game.Fps; }
+            }
+            return (game.North - at) / (to - from);
+        }
+        Went(0, 10, 1);
+        double usual = Went(10, 12, 1);
+        Went(12, 16.5, 0.25f);
+        double height = game.Up, slow = Went(16.5, 20, 0.25f);
+        output.WriteLine($"usual {usual:0}, slow {slow:0.0}, let go {let}, {(game.Down.Contains(Key.Shift) ? "Shift" : "")}, flies {game.Flies:0.00}, up {game.Up - height:0.00}");
+        Assert.InRange(slow / usual, 0.2, 0.3);
+        Assert.Equal(0, let);
+        Assert.Equal(slowBy < 1, game.Down.Contains(Key.Shift));
+        Assert.InRange(Math.Abs(game.Up - height), 0, 1);
+        Went(20, 24.5, 1);
+        Assert.InRange(Went(24.5, 26, 1) / usual, 0.95, 1.05);
+        Assert.DoesNotContain(Key.Shift, game.Down);
+    }
+
     [Fact]
     public void Works_without_a_slow_key_or_arrows()
     {

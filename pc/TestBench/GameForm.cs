@@ -49,12 +49,16 @@ public sealed class GameForm : Form
     public bool ArrowsMenu;
     /// <summary>How stiff turning is, in swings a second; the newest freecam lets everybody set it.</summary>
     public double Stiff = 1;
+    /// <summary>The same for flying; 0 is without that spring, quick at once.</summary>
+    public double FlyStiff;
+    readonly double[] _gain = new double[3];
     /// <summary>A letter that opens a menu, which covers everything and takes the mouse.</summary>
     public Keys MenuKey = Keys.None;
     bool _menu, _panel;
     public bool PanelOpen => _panel;
     double _flies = 1; // how much faster the arrow keys made it
-    public double Flies => _flies;
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public double Flies { get => _flies; set => _flies = value; }
     /// <summary>An ordinary player in the middle of the picture, who the camera turns around. Off: first person.</summary>
     public bool ThirdPerson;
     /// <summary>For the check: somebody has just turned the camera.</summary>
@@ -259,9 +263,14 @@ public sealed class GameForm : Form
         if (ArrowsSpeedUp && FreecamOn) _flies = Math.Clamp(_flies + 0.75 * dt / 1000 * Dir(Keys.Up, Keys.Down), 0.01, 4);
         double speed = (Down.Contains(Keys.ShiftKey) ? ShiftStops ? 0 : ShiftSlows ? 16 * Shifted : 16 : 16) * _flies, blend = 1 - Math.Exp(-dt / 180);
         double r = _yaw * Math.PI / 180, f = Dir(Keys.W, Keys.S), s = Dir(Keys.D, Keys.A);
-        _vx += ((Math.Sin(r) * f + Math.Cos(r) * s) * speed - _vx) * blend;
-        _vz += ((Math.Cos(r) * f - Math.Sin(r) * s) * speed - _vz) * blend;
-        _vy += (Dir(Keys.E, Keys.Q) * speed - _vy) * blend;
+        double gx = (Math.Sin(r) * f + Math.Cos(r) * s) * speed, gz = (Math.Cos(r) * f - Math.Sin(r) * s) * speed, gy = Dir(Keys.E, Keys.Q) * speed;
+        if (FlyStiff > 0)
+        {
+            double w = 2 * Math.PI * FlyStiff, t = dt / 1000, decay = Math.Exp(-w * t);
+            void Spring(ref double v, double goal, int i) { double off = v - goal, k = _gain[i] + w * off; v = goal + (off + k * t) * decay; _gain[i] = (_gain[i] - w * k * t) * decay; }
+            Spring(ref _vx, gx, 0); Spring(ref _vy, gy, 1); Spring(ref _vz, gz, 2);
+        }
+        else { _vx += (gx - _vx) * blend; _vz += (gz - _vz) * blend; _vy += (gy - _vy) * blend; }
         _x += _vx * dt / 1000; _y = Math.Max(0.5, _y + _vy * dt / 1000); _z += _vz * dt / 1000;
         if (ThirdPerson && !FreecamOn)
         {

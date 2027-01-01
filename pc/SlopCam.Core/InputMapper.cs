@@ -73,7 +73,7 @@ public sealed class InputMapper(IInputSink sink)
     public GameTraits Traits
     {
         get => _traits;
-        set { _roll.Release(); _traits = value; _walk.Stiff = value.FlyStiff; _pitch.Ends = !value.Newest && (value.Toggle != null || value.Tilts); } // nobody knows what one is like that was never scanned
+        set { _roll.Release(); _traits = value; _walk.Stiff = value.FlyStiff; _flies = value.Flies; _pitch.Ends = !value.Newest && (value.Toggle != null || value.Tilts); } // nobody knows what one is like that was never scanned
     }
     GameTraits _traits = new();
     RollKeeper _roll = new(sink.Key);
@@ -83,6 +83,8 @@ public sealed class InputMapper(IInputSink sink)
     double Widen => _traits.Tilts ? 0 : Math.Log2(Tilt.Steady);
     readonly WalkKeeper _walk = new();
     (int Right, int Up, int Ahead) _keys; // that fly the camera just now
+    bool _flying; // somebody pushes a joystick
+    readonly SigmaDelta _mix = new();
     double _tap; // seconds after which a short press ends
     const float FarthestStep = 5; // metres in one packet; more is a slip of the phone's eye
     double _flies = 1; // what the arrow keys have made of the freecam's speed
@@ -214,6 +216,8 @@ public sealed class InputMapper(IInputSink sink)
     // How far the game really turns, seen from its pictures while the phone turns it.
 
     CameraPath _yawWas = new(0), _pitchWas = new(0);
+    /// <summary>Seconds for which a camera still glides after the last key. Flying is mostly set as soft as turning, and turning is seen better.</summary>
+    double Coasts => 0.9 / Math.Min(_traits.FlyStiff, _traits.TurnStiff);
     double _clock, _sawYaw, _sawPitch, _flewAt = double.NegativeInfinity;
     bool _gap = true;
     /// <summary>Whether it is worth looking.</summary>
@@ -233,7 +237,7 @@ public sealed class InputMapper(IInputSink sink)
         bool first = !joined || _gap;
         _gap = true;
         // Flying moves the things in the picture, too, and following measures by itself.
-        if (!_hasBaseline || !Learns || !_pitch.Known || _clock - _flewAt < 0.8 || turn is not var (yaw, pitch, _)) return;
+        if (!_hasBaseline || !Learns || !_pitch.Known || _clock - _flewAt < Math.Max(0.8, Coasts) || turn is not var (yaw, pitch, _)) return;
         _gap = false;
         double at = _clock - age;
         double a = Leans * Math.PI / 180;
@@ -262,7 +266,7 @@ public sealed class InputMapper(IInputSink sink)
 
     void SeePitch(double yaw, double pitch, double roll, double at, double since)
     {
-        if (!_hasBaseline || _follow != null || (_pitch.Ends && !_pitch.Known) || _clock - _flewAt < Math.Max(0.5, 0.9 / _walk.Stiff)) return; // near things go by then, which looks like turning
+        if (!_hasBaseline || _follow != null || (_pitch.Ends && !_pitch.Known) || _clock - _flewAt < Math.Max(0.5, Coasts)) return; // near things go by then, which looks like turning
         double late = at - Late.Seconds, asked = _yawWas.At(late) - _yawWas.At(late - since);
         if (Math.Abs(asked) < 0.35 || _looked.Count == 0 || _looked.Peek().At > late - since) return;
         var then = _looked.Last(l => l.At <= late); var before = _looked.Last(l => l.At <= late - since);
@@ -341,7 +345,7 @@ public sealed class InputMapper(IInputSink sink)
         _yawWas.Turn(dx / counts, dt, Tuning.LagSeconds, _clock);
         _walk.Step(dt, _yawWas.Now - looked, _pitch.Looks, Leans, _keys, WalkKeeper.FullSpeed * _flies * (_down.Contains(Key.Shift) ? _traits.SlowBy : 1));
         _pitchWas.Turn(-dy / counts / PitchRatio, dt, Tuning.LagSeconds, _clock);
-        if (_keys != default) _flewAt = _clock;
+        if (_keys != default || _flying) _flewAt = _clock; // also between two short presses
         if (_tap > 0 && (_tap -= dt) <= dt / 2) { _tap = 0; Fly(0, 0, 0); } // only now: until here the keys were down, and that counts
         _looked.Enqueue((_clock, _pitch.Looks, Leans));
         while (_looked.Peek().At < _clock - 1) _looked.Dequeue();
@@ -353,17 +357,20 @@ public sealed class InputMapper(IInputSink sink)
     public void Tick()
     {
         if (!_hasBaseline) return;
-        double speed = _now.Speed > 0 ? Math.Clamp(_now.Speed, 0.03, 4) : 1, share = speed;
+        double speed = _now.Speed > 0 ? Math.Clamp(_now.Speed, 0.03, 4) : 1, own = _traits.Flies, by = _traits.SlowBy;
         bool moving = Math.Abs(_now.MoveX) + Math.Abs(_now.MoveY) + Math.Abs(_now.MoveZ) > 0.06, walks = _now.Flags.HasFlag(ControlFlags.Walk) && _follow is null;
+        _flying = moving;
+        bool mayShift = by < 0.9 && !(_traits.Tilts && _traits.Toggle is Key.Z or Key.C or Key.X);
+        // Slow is the freecam's own slow key, and the arrow keys for what is missing to the speed that was asked for. Where that key
+        // leaves much more or much less than that, the arrow keys do it alone, whichever is nearer.
+        bool slow = mayShift && speed < 0.95 && (_traits.Faster ? Math.Abs(speed / by - 1) <= Math.Abs(speed - 1) + 0.01 : speed < (1 + by) / 2);
         if (_traits.Faster)
         {
-            double wanted = walks && !moving ? WalkKeeper.Level : speed < 1 ? walks ? 1 : _flies : speed, left = wanted - _flies, step = ArrowGain * TickInterval.TotalSeconds;
+            double wanted = walks && !moving ? WalkKeeper.Level : Math.Clamp(own * (slow ? speed / by : speed), 0.02, 4), left = wanted - _flies, step = ArrowGain * TickInterval.TotalSeconds;
             int way = Math.Abs(left) < step * 0.6 ? 0 : Math.Sign(left);
             _flies = Math.Clamp(_flies + way * step, 0.01, 4);
             Axis(way, Key.Up, Key.Down);
-            share = speed / _flies;
         }
-        bool mayShift = _traits.SlowBy < 1 && !(_traits.Tilts && _traits.Toggle is Key.Z or Key.C or Key.X);
         if (walks && !moving)
         {
             // Until it is known where the camera looks, nobody can say which key goes which way, and flying would spoil the look around.
@@ -382,16 +389,19 @@ public sealed class InputMapper(IInputSink sink)
             return;
         }
         _tap = 0;
+        bool shift = slow && moving;
+        // Without arrow keys, a speed between that of the slow key and the full one comes from letting go of it now and then.
+        if (shift && !_traits.Faster && speed > by * 1.1 && _mix.Step(1, (speed - by) / (1 - by)) != 0) shift = false;
+        double share = slow && !_traits.Faster && speed > by ? 1 : Math.Min(1, speed * own / (_flies * (slow ? by : 1)));
         var push = (Right: (double)_now.MoveX, Up: (double)_now.MoveZ, Ahead: (double)_now.MoveY);
         // Ahead means along the ground. The keys go where the camera looks, and it would sink with every step.
         if (!moving) push = default;
-        else if (_pitch.Known) push = WalkKeeper.AlongGround(push.Right, push.Up, push.Ahead, _pitch.Looks, Leans);
+        // A short press at full speed is a leap of some studs. To make up for sinking with a leap now and then would be worse than sinking.
+        else if (_pitch.Known && share > 0.6) push = WalkKeeper.AlongGround(push.Right, push.Up, push.Ahead, _pitch.Looks, Leans);
         var ride = _walk.Ride();
         double along = walks ? 1 / (WalkKeeper.FullSpeed * speed) : 0;
-        // Where the freecam's own slow key does it, flying stays smooth. Not if that key would turn the tilting keys into the one that ends the freecam.
-        bool slow = moving && _traits.SlowBy < 0.9 && share <= _traits.SlowBy * 1.1 && mayShift;
-        Set(Key.Shift, slow);
-        if (slow) share /= _traits.SlowBy;
+        // Not if that key would turn the tilting keys into the one that ends the freecam.
+        Set(Key.Shift, shift);
         Fly(_x.Step((float)(push.Right + ride.Right * along), share), _z.Step((float)(push.Up + ride.Up * along), share), _y.Step((float)(push.Ahead + ride.Ahead * along), share));
     }
 
@@ -423,7 +433,7 @@ public sealed class InputMapper(IInputSink sink)
     }
 
     /// <summary>The freecam was just switched on, at the normal field of view.</summary>
-    public void FreshFreecam() { ReleaseAll(); (_roll, _zoomed, _zoomShift, _travelled, _flies) = (new(sink.Key), 0, 0, 10, 1); ForgetPitch(); (_turns, _sure) = (1, 0); }
+    public void FreshFreecam() { ReleaseAll(); (_roll, _zoomed, _zoomShift, _travelled, _flies) = (new(sink.Key), 0, 0, 10, _traits.Flies); ForgetPitch(); (_turns, _sure) = (1, 0); }
     /// <summary>Look at the ground once more before the phone goes on, because nobody knows any longer where the camera looks.</summary>
     public void ForgetPitch() => LookAgain();
 
