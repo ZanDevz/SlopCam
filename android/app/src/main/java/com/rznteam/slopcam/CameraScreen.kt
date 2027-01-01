@@ -87,8 +87,8 @@ data class CamUi(
     val walkMode: Boolean = false,
 )
 
-/** How far the camera goes for each metre walked, one tap after the other. */
-val WalkScales = listOf(1f, 1.5f, 2f, 3f, 5f, 10f, 20f)
+/** How far the camera goes up and down for each metre of the phone, one tap after the other. */
+val WalkScales = listOf(0.5f, 1f, 1.5f, 2f, 3f)
 
 /** Everything it can do. */
 interface CamActions {

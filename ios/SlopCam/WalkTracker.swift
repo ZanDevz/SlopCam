@@ -1,35 +1,41 @@
 import ARKit
 
-/// Adds up how far somebody walked with the phone, in metres: to its right, up, and ahead along the ground, each as the phone
-/// was held at that moment. So it does not matter which way the room and the game's world lie to each other. Running totals,
-/// so that a lost packet costs nothing. The same as Steps in WalkTracker.kt.
-struct Steps {
+/// Adds up how far the phone went up and down, in metres, so that the camera crouches and stands on tiptoe with whoever holds
+/// it. Steps to the side and ahead do not count: for those there is the joystick. A running total, so that a lost packet costs
+/// nothing. The same as Rise in WalkTracker.kt.
+struct Rise {
     /// How far the camera goes for a metre of the phone.
     var scale = 1.0
-    private(set) var side = 0.0, up = 0.0, ahead = 0.0
+    /// Where the phone is, and where the camera is told to be: the same, unless it is to go slowly.
+    private(set) var up = 0.0, told = 0.0
+    private var behind = false
     private var last: SIMD3<Double>?
     private var lastTime = 0.0
 
     /// Where the phone was is not known any more; what happens until the next ``at`` does not count.
     mutating func lost() { last = nil }
 
-    /// - Parameters:
-    ///   - p: where the phone is, in metres, y pointing up
-    ///   - view: the way its back camera looks
-    ///   - top: the way the upper edge of the upright screen points; both of length 1
-    mutating func at(_ p: SIMD3<Double>, view: SIMD3<Double>, top: SIMD3<Double>, time: Double) {
+    /// - Parameter p: where the phone is, in metres, y pointing up
+    mutating func at(_ p: SIMD3<Double>, time: Double) {
         let before = last, dt = time - lastTime
         last = p; lastTime = time
         guard let before, dt > 0 else { return }
         let d = p - before
         // Nobody moves like that: the tracker recognised the room and corrected itself.
         guard (d * d).sum().squareRoot() <= max(0.2, 5 * min(dt, 0.3)) else { return }
-        // Looking straight down, ahead is where the top edge points; in between both agree.
-        var hx = view.x - view.y * top.x, hz = view.z - view.y * top.z
-        let n = hypot(hx, hz)
-        guard n > 1e-3 else { return }
-        hx /= n; hz /= n
-        side += (-hz * d.x + hx * d.z) * scale; ahead += (hx * d.x + hz * d.z) * scale; up += d.y * scale
+        up += d.y * scale
+    }
+
+    /// Time passes. With `slow`, a share of the usual speed, the camera glides to the phone's height gently and gets just as
+    /// far, only later. Without, it is where the phone is.
+    mutating func step(_ dt: Double, slow: Double?) -> Double {
+        let gap = up - told
+        if let slow {
+            let most = slow * scale * dt // somebody crouches at a metre a second
+            told += min(max(gap * (1 - exp(-dt / 0.3)), -most), most); behind = true
+        } else if behind, abs(gap) > 0.01 { told += gap * (1 - exp(-dt / 0.15)) } // Slow went off half way: no jump
+        else { told = up; behind = false }
+        return told
     }
 }
 
@@ -38,29 +44,30 @@ struct Steps {
 /// camera's pictures stay inside ARKit; they are neither shown nor stored nor sent.
 final class WalkTracker: NSObject, ARSessionDelegate, @unchecked Sendable {
     enum State { case starting, walking, lost, failed }
-    struct Now { var side: Float = 0, up: Float = 0, ahead: Float = 0, sees = false }
 
     static var isSupported: Bool { ARWorldTrackingConfiguration.isSupported }
     /// Only phones with LiDAR measure the room themselves.
     static var hasLidar: Bool { ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) }
-    static var hasLidar: Bool { ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) }
 
     private let session = ARSession(), queue = DispatchQueue(label: "cam-walk", qos: .userInteractive)
     private let lock = NSLock()
-    private var steps = Steps(), current = Now() // behind the lock
+    private var rise = Rise(), seeing = false // behind the lock
     private var told = State.starting, seenAt = 0.0 // only on the queue
     private let onState: @Sendable (State) -> Void
 
     init(scale: Double, onState: @escaping @Sendable (State) -> Void) {
         self.onState = onState
         super.init()
-        steps.scale = scale
+        rise.scale = scale
         session.delegate = self
         session.delegateQueue = queue
     }
 
-    var now: Now { lock.withLock { current } }
-    func set(scale: Double) { lock.withLock { steps.scale = scale } }
+    /// Whether it knows where the phone is at this moment.
+    var sees: Bool { lock.withLock { seeing } }
+    /// See ``Rise/step(_:slow:)``.
+    func height(_ dt: Double, slow: Double?) -> Float { lock.withLock { Float(rise.step(dt, slow: slow)) } }
+    func set(scale: Double) { lock.withLock { rise.scale = scale } }
 
     func start() {
         let how = ARWorldTrackingConfiguration()
@@ -75,7 +82,7 @@ final class WalkTracker: NSObject, ARSessionDelegate, @unchecked Sendable {
     func stop() {
         session.delegate = nil
         session.pause()
-        lock.withLock { current.sees = false }
+        lock.withLock { seeing = false }
     }
 
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
@@ -87,25 +94,21 @@ final class WalkTracker: NSObject, ARSessionDelegate, @unchecked Sendable {
         default: false
         }
         guard sees else {
-            lock.withLock { steps.lost(); current.sees = false }
+            lock.withLock { rise.lost(); seeing = false }
             // It takes a moment at first, and loses its way for a blink now and then. Only say so when it lasts.
             if told != .lost, frame.timestamp - seenAt > (told == .starting ? 9 : 1.2) { told = .lost; onState(.lost) }
             return
         }
         seenAt = frame.timestamp
-        let pose = frame.camera.viewMatrix(for: .portrait).inverse // as the upright screen is held, whatever the sensor's own way up
-        func axis(_ c: SIMD4<Float>) -> SIMD3<Double> { SIMD3(Double(c.x), Double(c.y), Double(c.z)) }
-        lock.withLock {
-            steps.at(axis(pose.columns.3), view: -axis(pose.columns.2), top: axis(pose.columns.1), time: frame.timestamp)
-            current = Now(side: Float(steps.side), up: Float(steps.up), ahead: Float(steps.ahead), sees: true)
-        }
+        let place = frame.camera.transform.columns.3
+        lock.withLock { rise.at([Double(place.x), Double(place.y), Double(place.z)], time: frame.timestamp); seeing = true }
         if told != .walking { told = .walking; onState(.walking) }
     }
 
     func session(_ session: ARSession, didFailWithError error: Error) {
-        lock.withLock { steps.lost(); current.sees = false }
+        lock.withLock { rise.lost(); seeing = false }
         onState(.failed)
     }
 
-    func sessionWasInterrupted(_ session: ARSession) { lock.withLock { steps.lost(); current.sees = false } }
+    func sessionWasInterrupted(_ session: ARSession) { lock.withLock { rise.lost(); seeing = false } }
 }

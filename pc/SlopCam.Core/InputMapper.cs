@@ -83,6 +83,7 @@ public sealed class InputMapper(IInputSink sink)
     double Widen => _traits.Tilts ? 0 : Math.Log2(Tilt.Steady);
     readonly WalkKeeper _walk = new();
     (int Right, int Up, int Ahead) _keys; // that fly the camera just now
+    double _tap; // seconds after which a short press ends
     const float FarthestStep = 5; // metres in one packet; more is a slip of the phone's eye
     double _flies = 1; // what the arrow keys have made of the freecam's speed
 
@@ -341,6 +342,7 @@ public sealed class InputMapper(IInputSink sink)
         _walk.Step(dt, _yawWas.Now - looked, _pitch.Looks, Leans, _keys, WalkKeeper.FullSpeed * _flies * (_down.Contains(Key.Shift) ? _traits.SlowBy : 1));
         _pitchWas.Turn(-dy / counts / PitchRatio, dt, Tuning.LagSeconds, _clock);
         if (_keys != default) _flewAt = _clock;
+        if (_tap > 0 && (_tap -= dt) <= dt / 2) { _tap = 0; Fly(0, 0, 0); } // only now: until here the keys were down, and that counts
         _looked.Enqueue((_clock, _pitch.Looks, Leans));
         while (_looked.Peek().At < _clock - 1) _looked.Dequeue();
         if (_traits.Tilts) _roll.Step(_now.Roll, _traits.TiltRate / Tuning.Slowdown(Fov), _traits.Level, Tuning.LagSeconds, Fps, dt);
@@ -367,12 +369,19 @@ public sealed class InputMapper(IInputSink sink)
             // Until it is known where the camera looks, nobody can say which key goes which way, and flying would spoil the look around.
             if (!_pitch.Known) { _walk.Forget(); Set(Key.Shift, false); Fly(0, 0, 0); return; }
             double press = WalkKeeper.FullSpeed * _flies * TickInterval.TotalSeconds;
-            var (right, up, ahead, gently) = _walk.Keys(press, mayShift ? press * _traits.SlowBy : press);
+            double slower = mayShift ? _traits.SlowBy : 1;
+            // As long as one picture of the game is the shortest press that it is sure to see. Little is missing when somebody
+            // stands on tiptoe, and a whole moment would be too much for that.
+            double tap = Math.Clamp(1.05 / Math.Max(_fps, 1), 0.016, TickInterval.TotalSeconds), part = tap / TickInterval.TotalSeconds;
+            _tap = 0;
+            var (right, up, ahead, gently) = _walk.Keys(press, press * slower, 1);
+            if ((right, up, ahead) == default) { (right, up, ahead, gently) = _walk.Keys(press * part, press * part * slower); _tap = tap; }
             Set(Key.Shift, gently);
             if (Trace.On && (right, up, ahead) != default) Trace.Write($"walk {_now.WalkRight:0.00} {_now.WalkUp:0.00} {_now.WalkAhead:0.00} keys {right} {up} {ahead} {(gently ? "slow" : "")} at {_flies:0.00}");
             Fly(right, up, ahead);
             return;
         }
+        _tap = 0;
         var push = (Right: (double)_now.MoveX, Up: (double)_now.MoveZ, Ahead: (double)_now.MoveY);
         // Ahead means along the ground. The keys go where the camera looks, and it would sink with every step.
         if (!moving) push = default;

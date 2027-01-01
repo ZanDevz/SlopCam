@@ -368,39 +368,52 @@ public sealed class GameScan(Func<Shot?> look, IInputSink sink, Func<double>? cl
         }
         Log += $"; push {usual:0.000}";
         bool seen = usual is > 0.02;
-        bool Back(double? far) => far is { } f && f < Math.Max(0.012, 0.15 * Math.Min(usual ?? 0, 0.25)); // a pattern that repeats can look as if it were nearly back
-        // The same way back with Shift. If everything is in its place then, Shift does not slow it down. Shift leaves a quarter
-        // of the speed, so else three more such ways must bring it back. If even that does not, Shift does something else here,
-        // and holding it might keep the camera from moving at all. Only what was seen counts: in doubt Shift stays out of it.
+        // Where the view is now, counted in pushes of the kind that led away from there: 0 is back in its place, and less is beyond it.
+        var (wentX, wentY) = here is { } h0 && Look() is { } h1 && Sway.Between(h0, h1) is { } went ? (went.X, went.Y) : (0, 0);
+        double? At(Shot? from) => seen && from is { } a && Look() is { } b && Sway.Between(a, b) is { } s
+            && wentX * wentX + wentY * wentY is var whole && Math.Abs(s.X * wentY - s.Y * wentX) < 0.5 * whole ? (s.X * wentX + s.Y * wentY) / whole : null; // not aside: that is something else which looks alike
+        // The same way back with Shift, and then three times as far. Roblox's own leaves a quarter of the speed, which brings it
+        // back just then, but not every game leaves the same. Both must say the same, or Shift stays out of it: in some games
+        // it does something else, and holding it might even keep the camera from moving at all.
         await HoldAsync(push - 40, ct, Key.Shift, Key.A); // the second key is down for 40 ms before it begins to count
         await RestAsync(ct);
-        double? left = Far(here, Look());
-        Log += $" slow {left:0.000}";
-        if (!seen || !Back(left))
+        double? left = At(here);
+        Log += $" slow {left:0.00}";
+        if (!(Math.Abs(left ?? 9) < 0.15)) // else it is back at once, and Shift does nothing
         {
             await HoldAsync(3 * push - 40, ct, Key.Shift, Key.A);
             await RestAsync(ct);
-            left = Far(here, Look());
-            Log += $" {left:0.000}";
-            if (seen && Back(left)) t = t with { SlowBy = 0.25 };
-            else if (seen && left > 0.8 * usual && left < 1.2 * usual) { Log += " (Shift holds it)"; await Push(Key.A); }
+            double? then = At(here);
+            Log += $" {then:0.00}";
+            if (Math.Abs(then ?? 9) < 0.15) t = t with { SlowBy = 0.25 };
+            else if (left is { } one && then is { } four && (1 - four) / 4 is var far && Math.Abs(1 - one - far) < 0.27 && (1 - one + far) / 2 is var share && share is > 0.12 and < 0.75)
+                t = t with { SlowBy = Math.Round(share, 2) };
+            Log += $" so {t.SlowBy:0.00}";
+            if (then is { } off && Math.Abs(off) is > 0.15 and < 4) { await HoldAsync((int)(push * Math.Abs(off)), ct, off > 0 ? Key.A : Key.D); await RestAsync(ct); }
         }
         part(0.6);
         if (seen) // or a change could not be told, and it would be left flying fast
         {
             here = Look();
-            await Push(Key.D);
+            await HoldAsync(2 * push, ct, Key.D);
+            await RestAsync(ct);
             await HoldAsync(1350, ct, Key.Up); // doubles the speed
             part(0.8);
-            await Push(Key.A);
-            left = Far(here, Look());
-            Log += $" fast {left:0.000}";
-            if (!Back(left))
+            await Push(Key.A); // so this is the whole way back, and only half of it if the arrow key did nothing
+            left = At(here);
+            Log += $" fast {left:0.00}";
+            if (!(Math.Abs((left ?? 9) - 1) < 0.3) && !(Math.Abs(left ?? 9) < 0.15))
             {
-                t = t with { Faster = true };
-                await HoldAsync(1350, ct, Key.Down);
+                // In Roblox's newest freecam the arrow keys open a menu, drawn over the view. Without it there is more to see.
+                await HoldAsync(45, ct, Key.Up);
+                await RestAsync(ct);
+                left = At(here) ?? left;
+                Log += $" {left:0.00}";
             }
-            else await HoldAsync(45, ct, Key.Up); // in Roblox's newest freecam it opened a menu; this closes it
+            else if (left > 0.5) await HoldAsync(45, ct, Key.Up); // closes that menu, if there was one
+            t = t with { Faster = left is > -0.85 and < 0.5 };
+            if (t.Faster || left is null or < 0.5 or > 1.5) await HoldAsync(1350, ct, Key.Down); // also in doubt, or it would be left flying fast
+            if (!t.Faster) await Push(Key.A);
         }
         if (t.Newest) t = await StiffnessAsync(t, ct);
         part(1);

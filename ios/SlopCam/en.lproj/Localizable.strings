@@ -116,10 +116,10 @@
 "stabilizer_hint" = "Takes the trembling out of your hand";
 "set_speed_hint" = "This game's freecam cannot fly faster than usual.";
 "walk" = "AR Walk";
-"set_walk" = "Walk Scale";
-"walk_hint" = "In AR Walk: how far the camera goes for each of your steps. There it turns exactly as far as the phone, whatever Gyro Speed says. If the camera hardly moves when you walk, raise this: every game's freecam has its own speed.";
+"set_walk" = "Height Scale";
+"walk_hint" = "In AR Walk: how far the camera goes up and down when you crouch or stand on tiptoe. With 1× it goes as far as your phone. Slow makes it gentler. There the camera turns exactly as far as the phone, whatever Gyro Speed says.";
 "ultra_hint" = "Ultra is for fast phones and is as sharp as your PC draws the game. While the freecam is on, the PC makes the game's window upright and as tall as the screen; afterwards it gets its own size back.";
-"note_walk_on" = "Walk, crouch or stand on tiptoe: the game's camera goes along.";
+"note_walk_on" = "Crouch or stand on tiptoe: the game's camera goes along. The joystick does the rest.";
 "note_walk_lost" = "AR Walk cannot make out the room. Point the phone's back camera at something bright with a pattern, not at a plain wall, and keep it uncovered.";
 "note_walk_failed" = "AR Walk could not start. It needs the camera permission: see Settings, SlopCam.";
 "note_no_walk" = "Device Not Supported: this phone cannot tell where it is in the room, so AR Walk is locked. Joystick still works.";
@@ -127,7 +127,7 @@
 "walk_tracking" = "Tracking";
 "walk_lost" = "Lost";
 "walk_starting" = "Starting";
-"walk_steps" = "Steps";
+"walk_steps" = "Height";
 "scan_gyro" = "Turns the camera with the phone";
 "scan_no_gyro" = "Missing. Turn with the Look joystick";
 "scan_tilt" = "Tilts the camera with the phone";
@@ -136,7 +136,7 @@
 "scan_no_arcore" = "Not supported by this phone";
 "scan_no_depth" = "None, and none is needed";
 "scan_joystick" = "Ready: fly with the joystick";
-"scan_walk" = "Ready: walk, crouch and stand on tiptoe with the phone";
+"scan_walk" = "Ready: crouch and stand on tiptoe with the phone";
 "scan_walk_locked" = "Device Not Supported. Only Joystick works on this phone";
 "scan_continue" = "Continue";
 "scan_lidar" = "Found. AR Walk also works on plain walls and in poor light";

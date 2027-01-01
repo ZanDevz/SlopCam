@@ -96,7 +96,7 @@ static class Program
                 var phones = new List<FakePhone>();
                 for (int i = 0; i < (args.Length > 2 ? int.Parse(args[2]) : 0); i++)
                 {
-                    phones.Add(new FakePhone { Name = new[] { "TECNO SPARK 20", "Rina's Galaxy A52s 5G with a long name" }[i % 2] });
+                    phones.Add(new FakePhone { Name = new[] { "TECNO SPARK 20", "Somebody's Galaxy phone with a long name" }[i % 2] });
                     await phones[^1].ConnectAsync(w.Server.Port, w.Code);
                     await Task.Delay(500);
                 }

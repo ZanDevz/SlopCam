@@ -86,7 +86,8 @@ public sealed class WalkKeeper
 
     /// <summary>Which keys to hold for the next moment, and whether the slow one goes with them.</summary>
     /// <param name="press">Studs that one moment gives, and the same with the slow key down; equal if there is none.</param>
-    public (int Right, int Up, int Ahead, bool Slow) Keys(double press, double slowPress)
+    /// <param name="enough">Share of a press that must be missing.</param>
+    public (int Right, int Up, int Ahead, bool Slow) Keys(double press, double slowPress, double enough = Enough)
     {
         var way = (_missing + _walks * Ahead).ToCamera(_up, _lean) - Coming;
         double most = Math.Max(Math.Abs(way.Right), Math.Max(Math.Abs(way.Up), Math.Abs(way.Ahead)));
@@ -96,7 +97,7 @@ public sealed class WalkKeeper
         int Way(double by, ref int last)
         {
             int to = Math.Sign(by);
-            if (Math.Abs(by) < one * (to == -last ? Back : Enough)) return 0;
+            if (Math.Abs(by) < one * (to == -last ? Math.Max(Back, enough) : enough)) return 0;
             return last = to;
         }
         return (Way(way.Right, ref _last.Right), Way(way.Up, ref _last.Up), Way(way.Ahead, ref _last.Ahead), slow);

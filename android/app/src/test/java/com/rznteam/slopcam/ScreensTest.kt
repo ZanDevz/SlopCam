@@ -177,7 +177,7 @@ class ScreensTest {
         compose.onNodeWithText("Center").performClick()
         compose.onNodeWithText("Gyro On").performClick()
         compose.onNodeWithText("AR Walk").performClick()
-        compose.onNodeWithContentDescription("Walk Scale").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Height Scale").assertDoesNotExist()
         compose.onNodeWithContentDescription("Look").assertDoesNotExist()
         compose.onNodeWithContentDescription("Slow").performClick()
         compose.onNodeWithContentDescription("Effects").performClick()
@@ -256,7 +256,7 @@ class ScreensTest {
         assertEquals(middle, x("Take Photo"), 2f)
         assertTrue(x("Move") < middle * 0.5f)
         compose.onNodeWithText("Center").performClick()
-        compose.onNodeWithContentDescription("Walk Scale").performClick()
+        compose.onNodeWithContentDescription("Height Scale").performClick()
         compose.onNodeWithText("AR Walk").performClick() // it is on already
         compose.onNodeWithText("Joystick").performClick()
         assertEquals(listOf("center", "steps", "walk"), act.calls)

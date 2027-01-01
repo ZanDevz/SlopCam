@@ -24,7 +24,7 @@ struct Settings: Codable, Equatable {
     var speed = 1.0, slowSpeed = 0.25
     var holdRight = true, invertDrag = false, grid = false, tilt = true
     /// The camera goes where the phone goes in the room, and how far for each metre.
-    var walk = true, walkScale = 1.5 // most games build their cars and streets larger than life
+    var walk = true, walkScale = 1.0
     var shape = VideoShape.vertical, quality = Quality.auto, clip = ClipQuality.high
 }
 
@@ -47,7 +47,7 @@ final class ControlInput: @unchecked Sendable {
     var armed: Bool { get { lock.withLock { on } } set { lock.withLock { on = newValue } } }
     private var on = false
     private let lock = NSLock()
-    struct Hands { var epoch: UInt8 = 0, holdRight = true, pace: Float = 1, moveX: Float = 0, moveY: Float = 0, moveZ: Float = 0 }
+    struct Hands { var epoch: UInt8 = 0, holdRight = true, slow = false, pace: Float = 1, moveX: Float = 0, moveY: Float = 0, moveZ: Float = 0 }
     private var state = Hands()
     func update(_ change: (inout Hands) -> Void) { lock.withLock { change(&state) } }
     var now: Hands { lock.withLock { state } }
@@ -192,13 +192,14 @@ final class CamModel: ObservableObject {
             pose.set(o)
             var flags: ControlFlags = hands.holdRight ? [.holdRight] : []
             if o.aiming { flags.insert(.aim) }
-            let walk = input.walker?.now ?? .init()
-            if walk.sees { flags.insert(.walk) }
+            let walker = input.walker
+            if walker?.sees == true { flags.insert(.walk) }
+            let height = walker?.height(dt, slow: hands.slow ? Double(hands.pace) : nil) ?? 0
             var held = o.pose
             held.angle = o.roll
             return ControlState(epoch: hands.epoch &+ o.landings, flags: flags, yaw: o.yaw, pitch: o.pitch, moveX: hands.moveX, moveY: hands.moveY,
                                 moveZ: hands.moveZ, zoom: o.zoom, pose: held, speed: hands.pace,
-                                walkRight: walk.side, walkUp: walk.up, walkAhead: walk.ahead)
+                                walkRight: 0, walkUp: height, walkAhead: 0)
         })
         client?.start()
         clock = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
@@ -391,7 +392,8 @@ final class CamModel: ObservableObject {
     }
     private func setPace() {
         let pace = Float(slow ? settings.slowSpeed : min(settings.speed, traits.faster ? Self.fastest : 1))
-        input.update { $0.pace = pace }
+        let slow = slow
+        input.update { $0.pace = pace; $0.slow = slow }
     }
     private func showLook() { player.set(look: photoMode ? look : .original) }
 

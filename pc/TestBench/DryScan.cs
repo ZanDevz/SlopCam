@@ -59,8 +59,8 @@ static class DryScan
             var scan = new GameScan(world.Look, world, world.Clock, world.Wait);
             double began = world.Clock();
             var got = await scan.TraitsAsync(Key.P, _ => { }, default);
-            bool ok = Math.Abs(got.TiltRate - right.TiltRate) < 1 && (!right.Tilts || got.Level == right.Level) && (got.SlowBy == right.SlowBy || (got.SlowBy == 1 && !sure)) && got.Faster == right.Faster && (!got.Newest || Math.Abs(got.TurnStiff / form.Stiff - 1) < 0.15)
-                && Math.Abs(form.Roll) < 2 && Math.Abs(form.Flies - 1) < 0.1;
+            bool ok = Math.Abs(got.TiltRate - right.TiltRate) < 1 && (!right.Tilts || got.Level == right.Level) && (Math.Abs(got.SlowBy - right.SlowBy) < 0.08 || (got.SlowBy == 1 && !sure)) && got.Faster == right.Faster && (!got.Newest || Math.Abs(got.TurnStiff / form.Stiff - 1) < 0.15)
+                && Math.Abs(form.Roll) < 2 && Math.Abs(form.Flies - 1) < 0.1 && !form.PanelOpen;
             lines.Add($"{(ok ? "PASS" : "FAIL")}  {what}, {fps} fps: tilts {got.TiltRate:0}, level by {got.Level}, slow {got.SlowBy}, faster {got.Faster}; left at roll {form.Roll:0.0}, speed {form.Flies:0.00}; {(world.Clock() - began) / 1000:0.0} s {scan.Log}");
         }
         async Task All()
@@ -88,6 +88,7 @@ static class DryScan
                 await Traits("no faster flying", full with { Faster = false }, f => f.ArrowsSpeedUp = false, fps);
                 foreach (double stiff in new[] { 0.5, 2 }) await Traits($"the newest, turning {stiff} stiff", full with { Faster = false }, f => (f.ArrowsSpeedUp, f.Stiff) = (false, stiff), fps);
                 await Traits("the newest, Shift holds it", full with { Faster = false, SlowBy = 1 }, f => (f.ArrowsSpeedUp, f.ShiftStops) = (false, true), fps);
+                foreach (double left in new[] { 0.4, 0.55 }) await Traits($"the newest with its menu, Shift leaves {left}", full with { Faster = false, SlowBy = left }, f => (f.ArrowsSpeedUp, f.ArrowsMenu, f.Shifted) = (false, true, left), fps);
                 await Traits("no slow flying", full with { SlowBy = 1 }, f => f.ShiftSlows = false, fps);
                 await Traits("level with X", full with { Level = LevelBy.KeyX }, f => f.DoubleTapLevels = false, fps);
                 await Traits("nothing but looking and flying", new(Key.P), f => (f.Tilts, f.ArrowsSpeedUp, f.ShiftSlows) = (false, false, false), fps);

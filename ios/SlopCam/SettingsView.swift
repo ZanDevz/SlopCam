@@ -8,7 +8,7 @@ struct SettingsView: View {
         Form {
             Section(text("set_motion")) {
                 if model.walk != .unsupported {
-                    amount("set_walk", $model.settings.walkScale, 0.5...20) { String(format: "%.1f×", $0) }
+                    amount("set_walk", $model.settings.walkScale, 0.5...3) { String(format: "%.1f×", $0) }
                     Text(text("walk_hint")).font(.footnote).foregroundColor(.secondary)
                 }
                 if model.hasGyro { amount("set_gyro", $model.settings.gyro, 0.2...4) { String(format: "%.1f×", $0) } }

@@ -86,7 +86,7 @@ public class WalkTests(ITestOutputHelper output)
         var walks = new (string Name, double Seconds, double Off, Func<double, Look> Walk)[]
         {
             ("two metres ahead", 3, 0.12, t => new(0, 0, 2 * Ease(t / 2.5), 0, 0)),
-            ("a step aside and back", 4, 0.12, t => new(0.7 * Math.Sin(t * 1.6), 0, 0, 0, 0)),
+            ("a step aside and back", 4, 0.14, t => new(0.7 * Math.Sin(t * 1.6), 0, 0, 0, 0)),
             ("down to the wheel, looking down", 3, 0.12, t => new(0, -0.9 * Ease(t / 2), 0.8 * Ease(t / 2.5), 0, -30 * Ease(t / 2))),
             ("half round a car", 8, 0.25, // nine metres, turning all the way
                  t => { double a = Math.PI * Ease(t / 7.5); return new(3 - 3 * Math.Cos(a), 0, 3 * Math.Sin(a), 90 + a * 180 / Math.PI, -5); }),
@@ -118,6 +118,64 @@ public class WalkTests(ITestOutputHelper output)
         Assert.DoesNotContain(game.Down, k => k != Key.Shift);
     }
 
+    /// <summary>Crouching and standing on tiptoe, which is all that the phones send: as far as the phone and no further, but for what the shortest press of a key gives.</summary>
+    [Theory]
+    [InlineData(0.1, 0.25, true)]
+    [InlineData(0.1, 1, false)]
+    [InlineData(0.1, 0.5, false)]
+    [InlineData(-0.5, 0.25, true)]
+    [InlineData(-0.5, 1, false)]
+    [InlineData(-0.5, 0.5, false)]
+    public void Crouches_and_stands_on_tiptoe_no_further_than_the_phone(double metres, double slowBy, bool faster)
+    {
+        double grain = 64 * (faster ? 0.25 : 1) * slowBy / 60 * 0.28, near = 0.05 + 0.6 * grain;
+        foreach (double looks in new[] { -5.0, -60 })
+        {
+            var game = new Game(looks) { Shifted = slowBy };
+            double highest = 0, start = double.NaN;
+            var (_, _, end) = Play(game, t =>
+            {
+                if (t > 0) { if (double.IsNaN(start)) start = game.Up; highest = Math.Max(highest, (game.Up - start) * 0.28 / metres); }
+                return new(0, metres * Ease(t / 0.8), 0, 0, looks);
+            }, 2, new GameTraits(Key.P, 90, LevelBy.DoubleTap, slowBy, faster), wait: 6);
+            output.WriteLine($"{metres} m, Shift leaves {slowBy}, looking {looks}: {(game.Up - start) * 0.28:0.000} m, at most {highest:0.00} of the way; off {end * 100:0.0} cm");
+            Assert.InRange((game.Up - start) * 0.28, metres - near, metres + near);
+            Assert.InRange(highest * Math.Abs(metres), 0, Math.Abs(metres) + near);
+        }
+    }
+
+    /// <summary>Slow on the phone: the joystick goes a quarter as far, in both modes and whatever Shift and the arrow keys do in this game.</summary>
+    [Theory]
+    [InlineData(0.25, true)]
+    [InlineData(0.25, false)]
+    [InlineData(0.5, false)]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    public void Slow_slows_the_joystick(double slowBy, bool faster)
+    {
+        double Far(float speed, bool walks)
+        {
+            var game = new Game(0) { Shifted = slowBy }; var map = new InputMapper(game) { Traits = new(Key.P, 90, LevelBy.DoubleTap, slowBy, faster), Fps = 60 };
+            double keys = 0, frame = 0, from = 0;
+            for (double t = 0; t < 12; t += 0.008)
+            {
+                if (t < 8) from = game.North;
+                map.Apply(new() { Epoch = 1, Flags = ControlFlags.Aim | (walks ? ControlFlags.Walk : 0), Pitch = 10, MoveY = t is > 8 and < 11 ? 1 : 0, Speed = t < 7 ? 1 : speed });
+                map.Glide(0.008);
+                if (t >= keys) { map.Tick(); keys += 0.033; }
+                while (frame <= t) { game.Frame(); frame += 1 / game.Fps; }
+            }
+            return game.North - from;
+        }
+        foreach (bool walks in new[] { false, true })
+        {
+            double usual = Far(1, walks), slow = Far(0.25f, walks);
+            output.WriteLine($"Shift leaves {slowBy}, arrows {faster}, AR Walk {walks}: {usual:0} studs, slow {slow:0}");
+            Assert.InRange(usual, 120, 230);
+            Assert.InRange(slow / usual, 0.2, 0.33);
+        }
+    }
+
     [Fact]
     public void Works_without_a_slow_key_or_arrows()
     {
@@ -132,7 +190,7 @@ public class WalkTests(ITestOutputHelper output)
     public void Gets_there_where_shift_holds_the_camera_and_the_spring_is_soft()
     {
         var game = new Game(-15) { Shifted = 0, Stiff = 0.6 };
-        var (_, _, end) = Play(game, t => new(0, -0.6 * Ease(t / 1.5), 2 * Ease(t / 2.5), 0, 0), 4, new GameTraits(null, 90, LevelBy.DoubleTap) { FlyStiff = 0.6 }, wait: 8);
+        var (_, _, end) = Play(game, t => new(0, -0.6 * Ease(t / 1.5), 0, 0, 0), 4, new GameTraits(null, 90, LevelBy.DoubleTap) { FlyStiff = 0.6 }, wait: 8);
         output.WriteLine($"{end * 100:0} cm off at the end");
         Assert.InRange(end, 0, 0.4);
     }

@@ -92,7 +92,8 @@ Yaw is sent on as differences: which way is north means nothing. Pitch must agre
 looks. So `PitchKeeper` pushes the camera to the ground once when freecam comes on, and from there works out where it is, with the
 freecam's spring and its stops at straight up and down. Near those stops it pushes against them again, which wipes out any error.
 
-The PC only counts a step between two packets that both say walk, and none longer than two metres. `WalkKeeper` knows the spring of the
+The apps send only how far the phone went up and down since 2.6, times the height scale; right and ahead stay 0. With Slow on, they let
+that total glide after the phone. The PC only counts a step between two packets that both say walk, and none longer than two metres. `WalkKeeper` knows the spring of the
 freecam, so it works out where the camera will come to rest and presses the keys for a moment whenever that is not yet where the phone
 is. Walking, the freecam is kept at a quarter of its speed (one metre is 3.57 studs), and Shift makes the steps finer still.
 
@@ -133,7 +134,7 @@ The result is kept while that game's window is open. After "I switched it on" on
 | Phone | Sent to Roblox |
 | --- | --- |
 | Gyro, finger or the Look joystick | hold right mouse and move |
-| Walking with the phone | W A S D, E and Q, in short presses |
+| Crouching, standing on tiptoe | E and Q, and W or S where the camera looks up or down, in short presses |
 | Move joystick | W A S D, pulsed so half a push gives about half speed |
 | Rise, sink | E, Q |
 | Slow, and speeds below 1 | Shift, pulsed where that is not exactly right |

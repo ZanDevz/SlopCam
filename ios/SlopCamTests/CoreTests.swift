@@ -281,27 +281,36 @@ final class CoreTests: XCTestCase {
     }
 
     /// The same as in WalkTest.kt.
-    func testStepsCountFromTheWayThePhoneIsHeld() {
-        var steps = Steps(), time = 0.0
-        func at(_ p: SIMD3<Double>, yaw: Double = 0, pitch: Double = 0) {
-            let a = yaw * .pi / 180, b = pitch * .pi / 180
-            time += 0.033
-            steps.at(p, view: [sin(a) * cos(b), sin(b), -cos(a) * cos(b)], top: [-sin(a) * sin(b), cos(b), cos(a) * sin(b)], time: time)
+    func testOnlyUpAndDownCount() {
+        var rise = Rise(), time = 0.0
+        func at(_ x: Double, _ y: Double, _ z: Double) { time += 0.033; rise.at([x, y, z], time: time) }
+        at(0, 0, 0)
+        for i in 1...40 { at(0.05 * Double(i), 0, -0.04 * Double(i)) } // walks two metres
+        XCTAssertEqual(rise.up, 0, accuracy: 0.001)
+        for i in 1...20 { at(2, -0.025 * Double(i), -1.6) } // crouches
+        XCTAssertEqual(rise.up, -0.5, accuracy: 0.002)
+        for i in 1...24 { at(2, -0.5 + 0.025 * Double(i), -1.6) } // up again, and on tiptoe
+        XCTAssertEqual(rise.up, 0.1, accuracy: 0.002)
+        XCTAssertEqual(rise.step(0.008, slow: nil), 0.1, accuracy: 0.002)
+        at(2, 1.1, -1.6) // it recognised the room
+        XCTAssertEqual(rise.up, 0.1, accuracy: 0.002)
+        rise.lost(); at(0, 3, 0)
+        XCTAssertEqual(rise.up, 0.1, accuracy: 0.002)
+    }
+
+    func testSlowGoesAsFarOnlyLaterAndWithoutAJump() {
+        var rise = Rise(), time = 0.0, before = 0.0, fastest = 0.0
+        func at(_ y: Double) { time += 0.033; rise.at([0, y, 0], time: time) }
+        func run(_ seconds: Double, _ slow: Double?) {
+            for _ in 0..<Int(seconds / 0.008) { let now = rise.step(0.008, slow: slow); fastest = max(fastest, abs(now - before) / 0.008); before = now }
         }
-        for pitch in [0.0, -60, -90, 45, 88] {
-            for yaw in [0.0, 90, 215] {
-                steps.lost()
-                let before = steps, w = yaw * .pi / 180
-                at([0, 0, 0], yaw: yaw, pitch: pitch)
-                for i in 1...20 { at([0.05 * sin(w) + 0.02 * cos(w), -0.01, -0.05 * cos(w) + 0.02 * sin(w)] * Double(i), yaw: yaw, pitch: pitch) }
-                XCTAssertEqual(steps.side - before.side, 0.4, accuracy: 0.002)
-                XCTAssertEqual(steps.up - before.up, -0.2, accuracy: 0.002)
-                XCTAssertEqual(steps.ahead - before.ahead, 1, accuracy: 0.002)
-            }
-        }
-        steps = Steps(); time = 0
-        at([0, 0, 0]); at([0, 0, -1]) // it recognised the room
-        XCTAssertEqual(steps.ahead, 0)
-        at([0, 0, -1.1]); XCTAssertEqual(steps.ahead, 0.1, accuracy: 0.002)
+        at(0)
+        for i in 1...20 { at(-0.025 * Double(i)) }
+        run(1, 0.25)
+        XCTAssertEqual(before, -0.25, accuracy: 0.02); XCTAssertLessThan(fastest, 0.26)
+        run(3, 0.25); XCTAssertEqual(before, -0.5, accuracy: 0.005)
+        for i in 1...20 { at(-0.5 + 0.025 * Double(i)) }
+        run(0.5, 0.25); fastest = 0; run(1, nil)
+        XCTAssertEqual(before, 0, accuracy: 0.001); XCTAssertLessThan(fastest, 3)
     }
 }

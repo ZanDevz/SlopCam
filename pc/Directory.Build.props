@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- Nobody's own folders in the finished program. -->
+    <PathMap>$(MSBuildThisFileDirectory)=/SlopCam/</PathMap>
+  </PropertyGroup>
+</Project>

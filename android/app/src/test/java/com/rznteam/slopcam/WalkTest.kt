@@ -1,43 +1,44 @@
 package com.rznteam.slopcam
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
+import kotlin.math.abs
 
 class WalkTest {
-    private val steps = Steps()
+    private val rise = Rise()
     private var ns = 0L
+    private fun at(x: Double, y: Double, z: Double) { ns += 33_000_000; rise.at(floatArrayOf(x.toFloat(), y.toFloat(), z.toFloat()), ns) }
 
-    /** The phone is at x, y, z (z points south), looks [yaw] degrees to the right of north and [pitch] up, and leans [roll] clockwise. */
-    private fun at(x: Double, y: Double, z: Double, yaw: Double = 0.0, pitch: Double = 0.0, roll: Double = 0.0) {
-        val a = yaw * PI / 180; val b = pitch * PI / 180; val r = roll * PI / 180
-        val view = doubleArrayOf(sin(a) * cos(b), sin(b), -cos(a) * cos(b))
-        val over = doubleArrayOf(-sin(a) * sin(b), cos(b), cos(a) * sin(b)); val right = doubleArrayOf(cos(a), 0.0, sin(a))
-        ns += 33_000_000
-        steps.at(floatArrayOf(x.toFloat(), y.toFloat(), z.toFloat()), FloatArray(3) { view[it].toFloat() }, FloatArray(3) { (over[it] * cos(r) + right[it] * sin(r)).toFloat() }, ns)
-    }
-    private fun expect(side: Double, up: Double, ahead: Double) { assertEquals(side, steps.side, 0.002); assertEquals(up, steps.up, 0.002); assertEquals(ahead, steps.ahead, 0.002) }
-
-    @Test fun stepsCountFromTheWayThePhoneIsHeld() {
-        for (pitch in listOf(0.0, -60.0, -90.0, 45.0, 88.0)) for (yaw in listOf(0.0, 90.0, 215.0)) {
-            steps.lost(); val (s, u, a) = Triple(steps.side, steps.up, steps.ahead); val w = yaw * PI / 180
-            at(0.0, 0.0, 0.0, yaw, pitch)
-            for (i in 1..20) at((0.05 * sin(w) + 0.02 * cos(w)) * i, -0.01 * i, (-0.05 * cos(w) + 0.02 * sin(w)) * i, yaw, pitch)
-            expect(s + 0.4, u - 0.2, a + 1.0)
-        }
-    }
-
-    @Test fun leaningThePhoneChangesNothing() {
-        for (roll in listOf(-90.0, 30.0, 90.0)) { steps.lost(); val a = steps.ahead; val s = steps.side; at(0.0, 0.0, 0.0, roll = roll); at(0.02, 0.0, -0.1, roll = roll); assertEquals(a + 0.1, steps.ahead, 0.002); assertEquals(s + 0.02, steps.side, 0.002) }
+    @Test fun onlyUpAndDownCount() {
+        at(0.0, 0.0, 0.0)
+        for (i in 1..40) at(0.05 * i, 0.0, -0.04 * i) // walks two metres
+        assertEquals(0.0, rise.up, 0.001)
+        for (i in 1..20) at(2.0, -0.025 * i, -1.6) // crouches
+        assertEquals(-0.5, rise.up, 0.002)
+        for (i in 1..24) at(2.0, -0.5 + 0.025 * i, -1.6) // up again, and on tiptoe
+        assertEquals(0.1, rise.up, 0.002)
+        assertEquals(0.1, rise.step(0.008, null), 0.002)
     }
 
     @Test fun leapsAndGapsDoNotCount() {
-        at(0.0, 0.0, 0.0); at(0.0, 0.0, -1.0) // it recognised the room
-        expect(0.0, 0.0, 0.0)
-        at(0.0, 0.0, -1.1); expect(0.0, 0.0, 0.1)
-        steps.lost(); at(3.0, 0.0, 0.0); expect(0.0, 0.0, 0.1)
-        steps.scale = 2.0; at(3.0, 0.1, 0.0); expect(0.0, 0.2, 0.1)
+        at(0.0, 0.0, 0.0); at(0.0, 1.0, 0.0) // it recognised the room
+        assertEquals(0.0, rise.up, 0.001)
+        at(0.0, 1.1, 0.0); assertEquals(0.1, rise.up, 0.002)
+        rise.lost(); at(0.0, 3.0, 0.0); assertEquals(0.1, rise.up, 0.002)
+        rise.scale = 2.0; at(0.0, 3.1, 0.0); assertEquals(0.3, rise.up, 0.002)
+    }
+
+    @Test fun slowGoesAsFarOnlyLaterAndWithoutAJump() {
+        at(0.0, 0.0, 0.0)
+        for (i in 1..20) at(0.0, -0.025 * i, 0.0)
+        var before = 0.0; var fastest = 0.0
+        fun run(seconds: Double, slow: Double?) { repeat((seconds / 0.008).toInt()) { val now = rise.step(0.008, slow); fastest = maxOf(fastest, abs(now - before) / 0.008); before = now } }
+        run(1.0, 0.25)
+        assertEquals("a quarter of the speed", -0.25, before, 0.02); assertTrue("$fastest m/s", fastest < 0.26)
+        run(3.0, 0.25); assertEquals(-0.5, before, 0.005)
+        for (i in 1..20) at(0.0, -0.5 + 0.025 * i, 0.0)
+        run(0.5, 0.25); fastest = 0.0; run(1.0, null)
+        assertEquals("all the way once Slow is off", 0.0, before, 0.001); assertTrue("no jump: $fastest m/s", fastest < 3)
     }
 }

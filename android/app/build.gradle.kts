@@ -5,7 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// The signing key stays outside the project: local.properties says where (slopcam.key=C:/.../slopcam-kunci.properties).
+// The signing key stays outside the project: local.properties says where (slopcam.key=C:/.../signing.properties).
 val local = Properties().apply { rootProject.file("local.properties").takeIf { it.exists() }?.reader()?.use(::load) }
 val signing = local.getProperty("slopcam.key")?.let(::file)?.takeIf { it.exists() }?.let { f -> Properties().apply { f.reader().use(::load) } }
 
@@ -16,8 +16,8 @@ android {
         applicationId = "com.rznteam.slopcam"
         minSdk = 29
         targetSdk = 36
-        versionCode = 10
-        versionName = "2.5.0"
+        versionCode = 11
+        versionName = "2.6.0"
     }
     signingConfigs {
         if (signing != null) create("rzn") {

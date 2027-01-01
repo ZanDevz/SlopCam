@@ -49,7 +49,7 @@ data class Settings(
     val tilt: Boolean = true,
     /** The camera goes where the phone goes in the room, and how far for each metre. */
     val walk: Boolean = true,
-    val walkScale: Float = 1.5f, // most games build their cars and streets larger than life
+    val walkScale: Float = 1f,
     val shape: Shape = Shape.VERTICAL,
     /** Null: whatever suits this phone. */
     val quality: Quality? = null,
@@ -233,7 +233,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
         if (w?.sees == true) flags = flags or ControlState.WALK
         if (o.aiming) flags = flags or ControlState.AIM
         if (holdRight) flags = flags or ControlState.HOLD_RIGHT
-        return ControlState(epoch + o.landings, flags, o.yaw, o.pitch, moveX, moveY, moveZ, o.zoom, o.pose.copy(angle = o.roll), pace, w?.side ?: 0f, w?.up ?: 0f, w?.ahead ?: 0f)
+        val height = w?.height(dt, if (slow) settings.slowSpeed.toDouble() else null) ?: 0f
+        return ControlState(epoch + o.landings, flags, o.yaw, o.pitch, moveX, moveY, moveZ, o.zoom, o.pose.copy(angle = o.roll), pace, 0f, height, 0f)
     }
 
     override fun onLink(link: Link) {
@@ -483,7 +484,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
             prefs.getFloat("gyro", d.gyro), prefs.getFloat("drag", d.drag), prefs.getBoolean("steady", d.steady), prefs.getFloat("steadiness", d.stabilizer), // "stabilizer" was far too weak until 2.1
             prefs.getFloat("shake", d.shakeAmount).coerceAtMost(1f), prefs.getFloat("speed", d.speed), prefs.getFloat("slow", d.slowSpeed), prefs.getBoolean("right", d.holdRight),
             prefs.getBoolean("invert", d.invertDrag), prefs.getBoolean("grid", d.grid), prefs.getBoolean("lean", d.tilt),
-            prefs.getBoolean("walk", d.walk), prefs.getFloat("walk-size", d.walkScale),
+            prefs.getBoolean("walk", d.walk), prefs.getFloat("height-size", d.walkScale),
             saved("shape", d.shape), Quality.entries.find { it.name == prefs.getString("quality", null) }, saved("clip", d.clip),
         )
     }
@@ -492,7 +493,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
         .putFloat("gyro", s.gyro).putFloat("drag", s.drag).putBoolean("steady", s.steady).putFloat("steadiness", s.stabilizer)
         .putFloat("shake", s.shakeAmount).putFloat("speed", s.speed).putFloat("slow", s.slowSpeed).putBoolean("right", s.holdRight)
         .putBoolean("invert", s.invertDrag).putBoolean("grid", s.grid).putBoolean("lean", s.tilt) // "tilt" was switched off by accident in 2.0
-        .putBoolean("walk", s.walk).putFloat("walk-size", s.walkScale)
+        .putBoolean("walk", s.walk).putFloat("height-size", s.walkScale) // "walk-size" was for steps, and often much too much for this
         .putString("shape", s.shape.name).putString("quality", s.quality?.name).putString("clip", s.clip.name).apply()
 
     // Sensors

@@ -4,23 +4,23 @@
 
 [English](README.en.md)
 
-| Sebelum freecam | Live | Melacak benda | Foto dan filter | Efek |
+| Sebelum freecam | Live | AR Walk | Foto dan filter | Efek |
 | --- | --- | --- | --- | --- |
-| ![](docs/images/freecam.png) | ![](docs/images/live.png) | ![](docs/images/tracking.png) | ![](docs/images/photo.png) | ![](docs/images/effects.png) |
+| ![](docs/images/freecam.png) | ![](docs/images/live.png) | ![](docs/images/arwalk.png) | ![](docs/images/photo.png) | ![](docs/images/effects.png) |
 
 *Tampilan aplikasi Android. Gambar di dalamnya dari game contoh milik proyek ini. Lihat juga [pencarian freecam](docs/images/scan.png), [bentuk kotak](docs/images/square.png), [horizontal](docs/images/horizontal.png), dan [pengaturan](docs/images/settings.png).*
 
 - Aplikasi sungguhan di PC dan HP, tanpa browser dan tanpa HTTPS
 - **Scan dulu, baru freecam**: SlopCam mencoba tombol yang biasa dipakai game (Shift+P, Shift+Z, Shift+X, dan lainnya), lalu mengecek apakah freecam-nya bisa miring, terbang lebih cepat atau pelan, dan seberapa lembut geraknya. Itu butuh sekitar 15 detik, sekali tiap game dibuka. Freecam-nya kamu nyalakan sendiri? Tekan **Sudah menyala**, dan SlopCam memeriksanya dengan menggoyang kamera sedikit
 - Kontrol baru terbuka setelah freecam menyala, jadi kursor dan pemainmu tidak pernah bergerak sendiri
-- **Dua mode, dipilih di atas gambar.** **Joystick**: terbang dengan joystick, menoleh dengan gyro. **AR Walk**: kamera game bergerak bersama HP-mu. Jalan, jongkok, jinjit, atau kelilingi mobilnya, dan kamera menoleh persis sejauh HP. Tombol **Steps** (1× sampai 20×) mengatur seberapa besar langkahmu di game: kecepatan freecam tiap game beda, jadi naikkan kalau kameranya nyaris tidak bergerak. Android memakai ARCore, iPhone memakai ARKit dengan LiDAR kalau ada. Gambar dari kamera HP tidak pernah keluar dari HP
+- **Dua mode, dipilih di atas gambar.** **Joystick**: terbang dengan joystick, menoleh dengan gyro. **AR Walk**: jongkok dan jinjit membawa HP, dan kamera game ikut turun dan naik sejauh itu, sambil menoleh persis sejauh HP. Untuk berjalan tetap pakai joystick. Tombol **Height** (0,5× sampai 3×) mengatur seberapa jauh naik-turunnya. Android memakai ARCore, iPhone memakai ARKit dengan LiDAR kalau ada. Gambar dari kamera HP tidak pernah keluar dari HP
 - **Device Scan** saat aplikasi dibuka: memeriksa gyro, sensor miring, ARCore atau ARKit, dan kamera kedalaman (ToF atau LiDAR). Kalau HP tidak mendukung AR Walk, mode itu terkunci dan Joystick tetap bisa dipakai
 - **Satu joystick** untuk bergerak jauh; arah pandang dari HP-mu sendiri. Kalau gyro mati, muncul joystick kedua untuk memutar kamera
 - **Gyro**: HP tegak berarti kamera lurus ke depan, seperti kamera sungguhan. Tombol **Gyro On/Off** ada di atas. Tanpa gyro pun semuanya bisa dipakai
 - **Tilt**: miringkan HP, dan kamera game ikut miring, sampai terbalik sekalipun. Kalau freecam game itu tidak bisa miring, SlopCam memiringkan gambarnya
 - **Center**: kamera kembali lurus ke cakrawala
 - **Stabilizer**: getaran tangan tidak ikut terlihat
-- **Slow**: terbang dan memutar kamera pelan, seperti Shift di freecam. Kecepatan biasa dan pelannya bisa diatur sendiri
+- **Slow**: terbang, memutar kamera, serta jongkok dan jinjit jadi pelan. Kecepatan biasa dan pelannya bisa diatur sendiri
 - **Foto** dengan sembilan filter: Vivid, Dramatic, Mono, Silvertone, Noir, dan lainnya. Hasilnya dikirim ke galeri HP
 - Zoom halus dari .5× sampai 5×: ketuk lensa, geser roda zoom, atau cubit. Zoom dari mouse PC ikut tampil di HP
 - Efek getaran: **Handheld**, **Walk** (hanya saat bergerak), dan **Car**, ditambah **Dolly zoom**
@@ -39,7 +39,7 @@ Begitu freecam menyala, kamera menoleh ke samping lalu kembali, sekitar satu det
 | Aplikasi Android 10+ | Kode sambungan dan geraknya sudah mengendalikan freecam asli Roblox di Roblox Studio: 55 fps, dan kamera mengikuti gerakan. Jedanya sekarang sekitar 0,17 detik menurut simulasi, supaya gerakannya halus saat fps game naik-turun. Paling pas dengan Maximum Frame Rate 60 di pengaturan Roblox. Di satu HP fisik (Android 16, WiFi 2,4 GHz), gambarnya sekitar 52 fps tanpa crash. **Foto belum dipastikan sampai ke galeri HP fisik.** |
 | Aplikasi iPhone (iOS 16+) | Kodenya lengkap, tetapi **belum pernah dibangun atau dijalankan**, karena butuh Mac. Lihat di bawah. |
 
-AR Walk, Center, dan arah kamera sudah dites dengan freecam terbaru Roblox di Roblox Studio, dengan gerakan HP tiruan: kamera datar dalam 0,2 sampai 2 derajat, dan jongkok, jinjit, maju, serta miring bergerak ke arah yang benar. Dengan HP sungguhan di game Roblox sungguhan belum dipastikan. Fitur mengikuti benda (Track) disimpan dulu; lihat [docs/ARSIP-TRACK.md](docs/ARSIP-TRACK.md).
+AR Walk, Center, dan arah kamera sudah dites dengan freecam terbaru Roblox di Roblox Studio, dengan gerakan HP tiruan. Dalam simulasi, kamera turun dan naik sejauh HP dengan selisih beberapa sentimeter. Di freecam yang Shift-nya tidak memperlambat, langkah terkecilnya sekitar 30 cm pada 60 fps, jadi jinjit kecil bisa tidak terlihat. Fitur mengikuti benda (Track) disimpan dulu; lihat [docs/ARSIP-TRACK.md](docs/ARSIP-TRACK.md).
 
 Encoder AMD dan Intel, dan game milik orang lain, belum diuji. Kalau ada yang tidak beres, buka issue.
 

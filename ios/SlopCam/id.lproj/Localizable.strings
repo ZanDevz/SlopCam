@@ -116,10 +116,10 @@
 "stabilizer_hint" = "Getaran tanganmu tidak terlihat";
 "set_speed_hint" = "Freecam game ini tidak bisa terbang lebih cepat dari biasanya.";
 "walk" = "AR Walk";
-"set_walk" = "Walk Scale";
-"walk_hint" = "Untuk AR Walk: seberapa jauh kamera bergerak tiap kamu melangkah. Di mode itu kamera menoleh persis sejauh HP, berapa pun Gyro Speed-nya. Kalau kamera nyaris tidak bergerak saat kamu jalan, naikkan ini: kecepatan freecam tiap game beda.";
+"set_walk" = "Height Scale";
+"walk_hint" = "Untuk AR Walk: seberapa jauh kamera turun dan naik saat kamu jongkok atau jinjit. Di 1× sejauh HP-mu. Tombol Slow membuatnya lebih pelan. Di mode ini kamera menoleh persis sejauh HP, berapa pun Gyro Speed-nya.";
 "ultra_hint" = "Ultra untuk HP kencang: setajam gambar game di PC-mu. Selama freecam nyala, jendela game di PC dibuat tegak dan setinggi layar, lalu dikembalikan ke ukuran semula.";
-"note_walk_on" = "Jalan, jongkok, atau jinjit: kamera game ikut bergerak.";
+"note_walk_on" = "Jongkok atau jinjit: kamera game ikut turun dan naik. Untuk berjalan, pakai joystick.";
 "note_walk_lost" = "AR Walk tidak bisa mengenali ruangan. Arahkan kamera belakang HP ke tempat yang terang dan tidak polos, dan jangan tertutup jari.";
 "note_walk_failed" = "AR Walk tidak bisa menyala. Ia butuh izin kamera: lihat Pengaturan, SlopCam.";
 "note_no_walk" = "Device Not Supported: HP ini tidak bisa mengetahui posisinya di ruangan, jadi AR Walk terkunci. Joystick tetap bisa dipakai.";
@@ -127,7 +127,7 @@
 "walk_tracking" = "Tracking";
 "walk_lost" = "Lost";
 "walk_starting" = "Starting";
-"walk_steps" = "Steps";
+"walk_steps" = "Height";
 "scan_gyro" = "Kamera menoleh mengikuti HP";
 "scan_no_gyro" = "Tidak ada. Menoleh dengan joystick Look";
 "scan_tilt" = "Kamera miring mengikuti HP";
@@ -136,7 +136,7 @@
 "scan_no_arcore" = "Tidak didukung HP ini";
 "scan_no_depth" = "Tidak ada, dan tidak wajib";
 "scan_joystick" = "Siap: terbang dengan joystick";
-"scan_walk" = "Siap: jalan, jongkok, dan jinjit membawa HP";
+"scan_walk" = "Siap: jongkok dan jinjit membawa HP";
 "scan_walk_locked" = "Device Not Supported. HP ini hanya bisa memakai Joystick";
 "scan_continue" = "Lanjut";
-"scan_lidar" = "Ada. AR Walk juga jalan di tembok polos dan tempat redup";
+"scan_lidar" = "Ada. AR Walk juga bisa di tembok polos dan tempat redup";

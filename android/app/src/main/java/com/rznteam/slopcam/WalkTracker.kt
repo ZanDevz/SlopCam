@@ -13,47 +13,55 @@ import com.google.ar.core.TrackingState
 import com.google.ar.core.exceptions.CameraNotAvailableException
 import com.google.ar.core.exceptions.SessionPausedException
 import com.google.ar.core.exceptions.UnavailableException
-import kotlin.math.hypot
+import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.sqrt
 
 /**
- * Adds up how far somebody walked with the phone, in metres: to its right, up, and ahead along the ground, each as the phone
- * was held at that moment. So it does not matter which way the room and the game's world lie to each other. Running totals,
- * so that a lost packet costs nothing. Plain Kotlin, for the tests.
+ * Adds up how far the phone went up and down, in metres, so that the camera crouches and stands on tiptoe with whoever holds
+ * it. Steps to the side and ahead do not count: for those there is the joystick. A running total, so that a lost packet costs
+ * nothing. Plain Kotlin, for the tests.
  */
-class Steps {
+class Rise {
     /** How far the camera goes for a metre of the phone. */
     @Volatile var scale = 1.0
-    var side = 0.0; private set
-    var up = 0.0; private set
-    var ahead = 0.0; private set
+    /** Where the phone is, and where the camera is told to be: the same, unless it is to go slowly. */
+    @Volatile var up = 0.0; private set
+    var told = 0.0; private set
+    private var behind = false
     private var last: FloatArray? = null
     private var lastNs = 0L
 
     /** Where the phone was is not known any more; what happens until the next [at] does not count. */
     fun lost() { last = null }
 
-    /**
-     * @param p where the phone is, in metres, y pointing up
-     * @param view the way its back camera looks, [top] the way the upper edge of the upright screen points; both of length 1
-     */
-    fun at(p: FloatArray, view: FloatArray, top: FloatArray, timeNs: Long) {
+    /** @param p where the phone is, in metres, y pointing up */
+    fun at(p: FloatArray, timeNs: Long) {
         val before = last; val dt = (timeNs - lastNs) / 1e9
         last = p.copyOf(); lastNs = timeNs
         if (before == null || dt <= 0) return
         val dx = (p[0] - before[0]).toDouble(); val dy = (p[1] - before[1]).toDouble(); val dz = (p[2] - before[2]).toDouble()
         // Nobody moves like that: the tracker recognised the room and corrected itself.
         if (sqrt(dx * dx + dy * dy + dz * dz) > max(0.2, FASTEST * dt.coerceAtMost(0.3))) return
-        // Looking straight down, ahead is where the top edge points; in between both agree.
-        var hx = (view[0] - view[1] * top[0]).toDouble(); var hz = (view[2] - view[1] * top[2]).toDouble()
-        val n = hypot(hx, hz)
-        if (n < 1e-3) return
-        hx /= n; hz /= n
-        side += (-hz * dx + hx * dz) * scale; ahead += (hx * dx + hz * dz) * scale; up += dy * scale
+        up += dy * scale
     }
 
-    private companion object { const val FASTEST = 5.0 }
+    /**
+     * Time passes. With [slow], a share of the usual speed, the camera glides to the phone's height gently and gets just as
+     * far, only later. Without, it is where the phone is.
+     */
+    fun step(dt: Double, slow: Double?): Double {
+        val gap = up - told
+        if (slow != null) {
+            val most = USUAL * slow * scale * dt
+            told += (gap * (1 - exp(-dt / 0.3))).coerceIn(-most, most); behind = true
+        } else if (behind && abs(gap) > 0.01) told += gap * (1 - exp(-dt / 0.15)) // Slow went off half way: no jump
+        else { told = up; behind = false }
+        return told
+    }
+
+    private companion object { const val FASTEST = 5.0; const val USUAL = 1.0 } // metres a second; the second is how fast somebody crouches
 }
 
 /**
@@ -63,12 +71,11 @@ class Steps {
 class WalkTracker(private val context: Context, private val onState: (State) -> Unit) {
     enum class State { STARTING, WALKING, LOST, FAILED }
 
-    private val steps = Steps()
-    var scale by steps::scale
+    private val rise = Rise()
+    var scale by rise::scale
     @Volatile private var running = true
-    @Volatile var side = 0f; private set
-    @Volatile var up = 0f; private set
-    @Volatile var ahead = 0f; private set
+    /** See [Rise.step]. */
+    fun height(dt: Double, slow: Double?) = rise.step(dt, slow).toFloat()
     /** Whether it knows where the phone is at this moment. */
     @Volatile var sees = false; private set
     private val thread = Thread(::run, "cam-walk").apply { priority = Thread.MAX_PRIORITY }
@@ -130,13 +137,11 @@ class WalkTracker(private val context: Context, private val onState: (State) -> 
             if (!silent && frame.camera.trackingState == TrackingState.TRACKING) {
                 val pose = frame.camera.displayOrientedPose
                 pose.getTranslation(p, 0)
-                val back = pose.zAxis
-                steps.at(p, floatArrayOf(-back[0], -back[1], -back[2]), pose.yAxis, lastNs)
-                side = steps.side.toFloat(); up = steps.up.toFloat(); ahead = steps.ahead.toFloat()
+                rise.at(p, lastNs)
                 sees = true; lostAt = now
                 if (told != State.WALKING) { told = State.WALKING; onState(told) }
             } else {
-                steps.lost(); sees = false
+                rise.lost(); sees = false
                 // It takes a moment at first, and loses its way for a blink now and then. Only say so when it lasts.
                 if (told != State.LOST && now - lostAt > if (told == State.STARTING) 9000 else 1200) { told = State.LOST; onState(told) }
             }
