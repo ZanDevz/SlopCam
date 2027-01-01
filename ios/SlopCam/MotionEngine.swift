@@ -352,7 +352,7 @@ final class MotionEngine: @unchecked Sendable {
 
             if shake != .off { shakeKind = shake }
             shakeLevel += ((shake == .off ? 0 : tuning.shakeAmount * 2) - shakeLevel) * (1 - exp(-dt / 0.25))
-            let surge = Double(min(hypot(forward, side), 1)) - walking // speeding up or braking
+            let surge = min(hypot(Double(forward), Double(side)), 1) - walking // speeding up or braking
             walking += surge * (1 - exp(-dt / 0.25))
             if walking > 0.03 { stepPhase += dt * (1.15 + 0.8 * walking) } // steps per second
             drive(dt, surge)
