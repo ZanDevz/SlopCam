@@ -16,8 +16,8 @@ android {
         applicationId = "com.rznteam.slopcam"
         minSdk = 29
         targetSdk = 36
-        versionCode = 7
-        versionName = "2.2.1"
+        versionCode = 8
+        versionName = "2.3.0"
     }
     signingConfigs {
         if (signing != null) create("rzn") {
@@ -52,6 +52,7 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.5.1")
     implementation("androidx.camera:camera-view:1.5.1")
     implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.ar:core:1.58.0") // where the phone is in the room
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.16")

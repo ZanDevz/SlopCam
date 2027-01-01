@@ -1,7 +1,9 @@
 package com.rznteam.slopcam
 
 import android.app.Application
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -18,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.ar.core.ArCoreApk
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONException
@@ -44,6 +47,9 @@ data class Settings(
     val invertDrag: Boolean = false,
     val grid: Boolean = false,
     val tilt: Boolean = true,
+    /** The camera goes where the phone goes in the room, and how far for each metre. */
+    val walk: Boolean = true,
+    val walkScale: Float = 1f,
     val shape: Shape = Shape.VERTICAL,
     /** Null: whatever suits this phone. */
     val quality: Quality? = null,
@@ -55,7 +61,9 @@ enum class PcState { WAITING_FOR_GAME, STARTING, FAILED, NO_FFMPEG, PC_UNSUPPORT
 data class Scan(val step: String = "", val keys: String = "", val part: Float = 0f)
 /** What this game's freecam can do. [keys] switch it on. */
 data class Traits(val keys: String = "", val tilts: Boolean = false, val slows: Boolean = false, val faster: Boolean = false)
-enum class Note { SAVED, SAVE_FAILED, FREECAM_ON, NO_GYRO, NO_TILT, FREECAM_FIRST, HELD_ODDLY, CALIBRATED, CALIBRATION_FAILED, TRACK_LOST }
+enum class Note { SAVED, SAVE_FAILED, FREECAM_ON, NO_GYRO, NO_TILT, FREECAM_FIRST, HELD_ODDLY, CALIBRATED, CALIBRATION_FAILED, TRACK_LOST, WALK_ON, WALK_LOST, WALK_FAILED, NO_WALK }
+/** Whether the phone knows where it is in the room. INSTALL: it could, with Google's ARCore installed or brought up to date. */
+enum class Walk { UNSUPPORTED, INSTALL, OFF, STARTING, ON, LOST }
 /** Keeping something in the middle of the picture. PICKING waits for the finger, FOUND for the PC. */
 enum class Tracking { OFF, PICKING, FOUND, FOLLOWING, SEARCHING }
 /** Where something is on the screen: middle and size, counted from the middle of the picture in heights of it. */
@@ -115,6 +123,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
     /** True right after a code was scanned or the app was opened: the logo plays before the camera appears. */
     var intro by mutableStateOf(pairing != null)
     var note by mutableStateOf<Note?>(null); private set
+    var walk by mutableStateOf(Walk.UNSUPPORTED); private set
 
     // Read by the control thread 120 times a second.
     @Volatile var moveX = 0f
@@ -122,6 +131,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
     @Volatile var moveZ = 0f
     @Volatile private var holdRight = true
     @Volatile private var armed = false // the freecam is on, so the phone may steer
+    @Volatile private var walker: WalkTracker? = null
+    private var walkFailed = false // do not try again and again
+    private var walkTold = false
     private var newLink = false
     private var pickedAt = 0L
     private var oddTold = false
@@ -167,6 +179,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
         wifiLocks.forEach { it.acquire() }
         listenToSensors(true)
         player.reset()
+        walkFailed = false; lookForArCore()
         client = CamClient(p, Identity.parse(prefs.getString("identity", null)), ::about, this, ::streamSettings, ::control).also { it.start() }
     }
 
@@ -175,6 +188,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
         client?.close()
         client = null
         armed = false
+        stopWalking()
         motion.stickX = 0f; motion.stickY = 0f; moveX = 0f; moveY = 0f; moveZ = 0f
         tracking = Tracking.OFF; mark = null
         wifiLocks.forEach { it.release() }
@@ -206,9 +220,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
         if (!armed) { pose = Pose(); return ControlState(epoch) }
         pose = o.pose; yawThen = o.yaw; pitchThen = o.pitch
         var flags = 0
+        val w = walker
+        if (w?.sees == true) flags = flags or ControlState.WALK
         if (o.aiming) flags = flags or ControlState.AIM
         if (holdRight) flags = flags or ControlState.HOLD_RIGHT
-        return ControlState(epoch + o.landings, flags, o.yaw, o.pitch, moveX, moveY, moveZ, o.zoom, o.pose.copy(angle = o.roll), pace)
+        return ControlState(epoch + o.landings, flags, o.yaw, o.pitch, moveX, moveY, moveZ, o.zoom, o.pose.copy(angle = o.roll), pace, w?.side ?: 0f, w?.up ?: 0f, w?.ahead ?: 0f)
     }
 
     override fun onLink(link: Link) {
@@ -284,6 +300,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
             motion.zoomedOnPc(s.optDouble("zoomShift", 0.0))
             armed = on
             if (!on) { motion.stickX = 0f; motion.stickY = 0f; moveX = 0f; moveY = 0f; moveZ = 0f }
+            tendWalk()
             calibrated = s.optBoolean("calibrated")
             val running = s.optString("calibration") == "running"
             if (calibrating && !running) show(if (s.optString("calibration") == "done") Note.CALIBRATED else Note.CALIBRATION_FAILED, 4000)
@@ -304,8 +321,72 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
         gyroOn = on; motion.gyroOn = on
         if (on) motion.straightAhead()
         prefs.edit().putBoolean("gyro-on", on).apply()
+        apply(settings); tendWalk()
+    }
+
+    // Walking
+
+    /** Answers at once on most phones; for one it does not know, ARCore asks Google first. */
+    private fun lookForArCore() {
+        if (!hasGyro) return
+        val found = try { ArCoreApk.getInstance().checkAvailability(getApplication()) } catch (_: RuntimeException) { return }
+        if (found.isTransient) { main.postDelayed({ if (client != null) lookForArCore() }, 300); return }
+        if (walker == null) walk = when (found) {
+            ArCoreApk.Availability.SUPPORTED_INSTALLED -> Walk.OFF
+            ArCoreApk.Availability.SUPPORTED_NOT_INSTALLED, ArCoreApk.Availability.SUPPORTED_APK_TOO_OLD -> Walk.INSTALL
+            else -> Walk.UNSUPPORTED
+        }
+        tendWalk()
+    }
+
+    private fun mayUseCamera() = getApplication<Application>().checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    /** Starts and stops following the phone through the room, whatever just changed. Only on the main thread. */
+    private fun tendWalk() {
+        val wanted = settings.walk && gyroOn && client != null && !walkFailed && walk >= Walk.OFF
+        val gone = pc == PcState.WAITING_FOR_GAME || pc == PcState.FREECAM_OFF || pc == PcState.FREECAM_MISSING // otherwise it is back in a moment
+        if (!wanted || gone) stopWalking()
+        else if (walker == null && pc == PcState.READY && mayUseCamera()) {
+            walk = Walk.STARTING
+            lateinit var mine: WalkTracker
+            mine = WalkTracker(getApplication()) { state -> main.post { if (walker === mine) walked(state) } }
+            mine.scale = settings.walkScale.toDouble()
+            walker = mine
+            mine.start()
+            apply(settings)
+        }
+    }
+
+    private fun walked(state: WalkTracker.State) {
+        when (state) {
+            WalkTracker.State.STARTING -> walk = Walk.STARTING
+            WalkTracker.State.WALKING -> { walk = Walk.ON; if (!walkTold) { walkTold = true; show(Note.WALK_ON, 5000) } else if (note == Note.WALK_LOST) note = null }
+            WalkTracker.State.LOST -> { walk = Walk.LOST; show(Note.WALK_LOST, 5000) }
+            WalkTracker.State.FAILED -> { walkFailed = true; stopWalking(); show(Note.WALK_FAILED, 5000) }
+        }
+    }
+
+    private fun stopWalking() {
+        val w = walker ?: return
+        walker = null
+        w.stop()
+        walk = Walk.OFF
         apply(settings)
     }
+
+    /** What still has to happen on the screen before it can walk: null if nothing. */
+    fun walkNeeds() = if (settings.walk && walker != null) null else if (walk == Walk.INSTALL) Walk.INSTALL else if (walk >= Walk.OFF && !mayUseCamera()) Walk.OFF else null
+
+    fun toggleWalk() {
+        if (walk == Walk.UNSUPPORTED || walk == Walk.INSTALL) { show(Note.NO_WALK, 4500); return }
+        val on = walker == null
+        walkFailed = false
+        change(settings.copy(walk = on))
+        if (on && !gyroOn) setGyro(true)
+        tendWalk()
+    }
+    fun walkRefused() = show(Note.WALK_FAILED, 5000)
+
     fun chooseShake(kind: Shake) { shake = kind; motion.shake = kind }
     fun toggleDolly() { dolly = !dolly; motion.dolly = dolly }
     fun toggleStabilizer() = change(settings.copy(steady = !settings.steady))
@@ -370,10 +451,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
         apply(next)
         save(next)
         if (stream) client?.sendSettings()
+        tendWalk()
     }
 
     private fun apply(s: Settings) {
-        motion.gyroGain = s.gyro
+        val w = walker
+        w?.scale = s.walkScale.toDouble()
+        motion.exact = w != null
+        motion.gyroGain = if (w != null) 1f else s.gyro
         motion.stabilizer = if (s.steady) s.stabilizer else 0f
         motion.shakeAmount = s.shakeAmount
         motion.stickGain = s.drag * if (slow) sqrt(s.slowSpeed) else 1f
@@ -388,6 +473,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
             prefs.getFloat("gyro", d.gyro), prefs.getFloat("drag", d.drag), prefs.getBoolean("steady", d.steady), prefs.getFloat("steadiness", d.stabilizer), // "stabilizer" was far too weak until 2.1
             prefs.getFloat("shake", d.shakeAmount).coerceAtMost(1f), prefs.getFloat("speed", d.speed), prefs.getFloat("slow", d.slowSpeed), prefs.getBoolean("right", d.holdRight),
             prefs.getBoolean("invert", d.invertDrag), prefs.getBoolean("grid", d.grid), prefs.getBoolean("lean", d.tilt),
+            prefs.getBoolean("walk", d.walk), prefs.getFloat("walk-scale", d.walkScale),
             saved("shape", d.shape), Quality.entries.find { it.name == prefs.getString("quality", null) }, saved("clip", d.clip),
         )
     }
@@ -396,6 +482,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
         .putFloat("gyro", s.gyro).putFloat("drag", s.drag).putBoolean("steady", s.steady).putFloat("steadiness", s.stabilizer)
         .putFloat("shake", s.shakeAmount).putFloat("speed", s.speed).putFloat("slow", s.slowSpeed).putBoolean("right", s.holdRight)
         .putBoolean("invert", s.invertDrag).putBoolean("grid", s.grid).putBoolean("lean", s.tilt) // "tilt" was switched off by accident in 2.0
+        .putBoolean("walk", s.walk).putFloat("walk-scale", s.walkScale)
         .putString("shape", s.shape.name).putString("quality", s.quality?.name).putString("clip", s.clip.name).apply()
 
     // Sensors

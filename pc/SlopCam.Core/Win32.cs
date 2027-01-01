@@ -131,16 +131,17 @@ static class Native
 {
     [DllImport("gdi32.dll")] static extern int D3DKMTSetProcessSchedulingPriorityClass(nint process, int priority);
     /// <summary>A game that keeps the graphics card busy lets everybody else wait. Copying its picture takes only a moment, so that goes first.</summary>
-    public static void PreferOnGraphicsCard(System.Diagnostics.Process p)
+    public static bool PreferOnGraphicsCard(System.Diagnostics.Process p)
     {
         const int aboveNormal = 3, high = 4;
         try
         {
             int no = D3DKMTSetProcessSchedulingPriorityClass(p.Handle, high);
             if (no != 0) no = D3DKMTSetProcessSchedulingPriorityClass(p.Handle, aboveNormal);
-            Trace.Write($"graphics priority: {no:X}");
+            if (no == 0) Trace.Write($"graphics priority set");
+            return no == 0;
         }
-        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or EntryPointNotFoundException) { }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or EntryPointNotFoundException) { return true; } // no use trying again
     }
 
     [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }

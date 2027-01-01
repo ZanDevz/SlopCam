@@ -10,6 +10,9 @@ sealed class CameraPath(double start)
     /// <summary>What the mouse asked for in all.</summary>
     public double Sent { get; private set; } = start;
 
+    /// <summary>Where it looks now.</summary>
+    public double Now => _camera;
+
     public void Turn(double by, double dt, double lag, double now)
     {
         Sent += by;

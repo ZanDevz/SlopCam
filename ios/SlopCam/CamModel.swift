@@ -22,6 +22,8 @@ struct Settings: Codable, Equatable {
     /// How fast it flies, as shares of the game's own speed: usually, and with Slow on.
     var speed = 1.0, slowSpeed = 0.25
     var holdRight = true, invertDrag = false, grid = false, tilt = true
+    /// The camera goes where the phone goes in the room, and how far for each metre.
+    var walk = true, walkScale = 1.0
     var shape = VideoShape.vertical, quality = Quality.auto, clip = ClipQuality.high
 }
 
@@ -30,7 +32,9 @@ enum PcState { case waitingForGame, starting, failed, noFfmpeg, unsupported, not
 struct Scan: Equatable { var step = "", keys = "", part = 0.0 }
 /// What this game's freecam can do. The keys switch it on.
 struct Traits: Equatable { var keys = "", tilts = false, slows = false, faster = false }
-enum Note { case saved, saveFailed, freecamOn, noGyro, noTilt, freecamFirst, heldOddly, calibrated, calibrationFailed, trackLost }
+enum Note { case saved, saveFailed, freecamOn, noGyro, noTilt, freecamFirst, heldOddly, calibrated, calibrationFailed, trackLost, walkOn, walkLost, walkFailed, noWalk }
+/// Whether the phone knows where it is in the room.
+enum Walk: Int { case unsupported, off, starting, on, lost }
 /// Keeping something in the middle of the picture. Picking waits for the finger, found for the PC.
 enum Tracking: Int { case off, picking, found, following, searching }
 /// Where something is on the screen: middle and size, counted from the middle of the picture in heights of it.
@@ -46,6 +50,8 @@ final class ControlInput: @unchecked Sendable {
     private var state = Hands()
     func update(_ change: (inout Hands) -> Void) { lock.withLock { change(&state) } }
     var now: Hands { lock.withLock { state } }
+    var walker: WalkTracker? { get { lock.withLock { tracker } } set { lock.withLock { tracker = newValue } } }
+    private var tracker: WalkTracker?
 }
 
 @MainActor
@@ -67,6 +73,8 @@ final class CamModel: ObservableObject {
     @Published private(set) var tracking = Tracking.off
     @Published private(set) var mark: Mark?
     @Published private(set) var gyroOn = false
+    @Published private(set) var walk = WalkTracker.isSupported ? Walk.off : .unsupported
+    private var walkFailed = false, walkTold = false // do not try again and again; say what it does once
     @Published private(set) var zoom: Float = 1
     @Published private(set) var thumbnail: UIImage?
     @Published private(set) var note: Note?
@@ -149,6 +157,7 @@ final class CamModel: ObservableObject {
         input.update { $0.epoch &+= 1 }
         listenToMotion()
         player.reset()
+        walkFailed = false
         let motion = self.motion, input = self.input, player = self.player, clips = self.clips, pose = self.pose, shape = ShapeWatch()
         let events = CamClient.Events(
             link: { [weak self] l in Task { @MainActor in self?.linked(l) } },
@@ -176,10 +185,13 @@ final class CamModel: ObservableObject {
             pose.set(o)
             var flags: ControlFlags = hands.holdRight ? [.holdRight] : []
             if o.aiming { flags.insert(.aim) }
+            let walk = input.walker?.now ?? .init()
+            if walk.sees { flags.insert(.walk) }
             var held = o.pose
             held.angle = o.roll
             return ControlState(epoch: hands.epoch &+ o.landings, flags: flags, yaw: o.yaw, pitch: o.pitch, moveX: hands.moveX, moveY: hands.moveY,
-                                moveZ: hands.moveZ, zoom: o.zoom, pose: held, speed: hands.pace)
+                                moveZ: hands.moveZ, zoom: o.zoom, pose: held, speed: hands.pace,
+                                walkRight: walk.side, walkUp: walk.up, walkAhead: walk.ahead)
         })
         client?.start()
         clock = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
@@ -191,6 +203,7 @@ final class CamModel: ObservableObject {
         client = nil
         clock?.invalidate()
         input.armed = false
+        stopWalking()
         motion.turn(x: 0, y: 0)
         tracking = .off; mark = nil
         player.reset()
@@ -268,6 +281,7 @@ final class CamModel: ObservableObject {
         motion.zoomedOnPc(s.zoomShift ?? 0)
         input.armed = on
         if !on { motion.turn(x: 0, y: 0); input.update { $0.moveX = 0; $0.moveY = 0; $0.moveZ = 0 } }
+        tendWalk()
         calibrated = s.calibrated
         let running = s.calibration == "running"
         if calibrating, !running { show(s.calibration == "done" ? .calibrated : .calibrationFailed, seconds: 4) }
@@ -291,7 +305,56 @@ final class CamModel: ObservableObject {
         if on { motion.straightAhead() }
         UserDefaults.standard.set(on, forKey: "gyro-on")
         applySettings()
+        tendWalk()
     }
+
+    // MARK: Walking
+
+    /// Starts and stops following the phone through the room, whatever just changed.
+    private func tendWalk() {
+        let wanted = settings.walk && gyroOn && client != nil && !walkFailed && walk != .unsupported
+        let gone = pc == .waitingForGame || pc == .freecamOff || pc == .freecamMissing // otherwise it is back in a moment
+        guard wanted, !gone else { return stopWalking() }
+        guard input.walker == nil, pc == .ready else { return }
+        walk = .starting
+        // ARKit asks for the camera by itself if that was never answered.
+        let id = UUID()
+        walkId = id
+        let mine = WalkTracker(scale: settings.walkScale) { [weak self] s in Task { @MainActor in if self?.walkId == id { self?.walked(s) } } }
+        input.walker = mine
+        mine.start()
+        applySettings()
+    }
+    private var walkId: UUID?
+
+    private func walked(_ state: WalkTracker.State) {
+        switch state {
+        case .starting: walk = .starting
+        case .walking:
+            walk = .on
+            if !walkTold { walkTold = true; show(.walkOn, seconds: 5) } else if note == .walkLost { note = nil }
+        case .lost: walk = .lost; show(.walkLost, seconds: 5)
+        case .failed: walkFailed = true; stopWalking(); show(.walkFailed, seconds: 5)
+        }
+    }
+
+    private func stopWalking() {
+        guard let w = input.walker else { return }
+        input.walker = nil; walkId = nil
+        w.stop()
+        walk = .off
+        applySettings()
+    }
+
+    func toggleWalk() {
+        guard walk != .unsupported else { return show(.noWalk, seconds: 4.5) }
+        let on = input.walker == nil
+        walkFailed = false
+        settings.walk = on
+        if on, !gyroOn { setGyro(true) }
+        tendWalk()
+    }
+
     func enterFreecam() { client?.freecam(.enter) }
     /// The user switched it on by hand: the PC nudges the camera a little to see whether that is so.
     func checkFreecam() { client?.freecam(.check) }
@@ -386,8 +449,10 @@ final class CamModel: ObservableObject {
 
     private func applySettings() {
         // Without a gyro, gravity alone is enough for tilting.
-        motion.set(.init(gyroGain: settings.gyro, stabilizer: settings.steady ? settings.stabilizer : 0, shakeAmount: settings.shakeAmount,
-                         stickGain: settings.drag * (slow ? settings.slowSpeed.squareRoot() : 1), followRoll: settings.tilt && hasTilt && (gyroOn || !hasGyro)))
+        let walker = input.walker
+        walker?.set(scale: settings.walkScale)
+        motion.set(.init(gyroGain: walker != nil ? 1 : settings.gyro, stabilizer: settings.steady ? settings.stabilizer : 0, shakeAmount: settings.shakeAmount,
+                         stickGain: settings.drag * (slow ? settings.slowSpeed.squareRoot() : 1), followRoll: settings.tilt && hasTilt && (gyroOn || !hasGyro), exact: walker != nil))
         setPace()
         let right = settings.holdRight
         input.update { $0.holdRight = right }
@@ -400,6 +465,7 @@ final class CamModel: ObservableObject {
         guard old != settings else { return }
         applySettings()
         if let d = try? JSONEncoder().encode(settings) { UserDefaults.standard.set(d, forKey: "settings") }
+        if old.walk != settings.walk { tendWalk() }
         if old.shape != settings.shape || old.quality != settings.quality || old.clip != settings.clip { client?.sendSettings() }
     }
 

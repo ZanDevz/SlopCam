@@ -215,7 +215,7 @@ class CamClient(
     }
 
     companion object {
-        private val HELLO = "SLOP".toByteArray() + 4
+        private val HELLO = "SLOP".toByteArray() + 5
         const val FREECAM_LEAVE = 0
         const val FREECAM_ENTER = 1
         /** The user switched it on: nudge the camera a little and see. */

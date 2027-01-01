@@ -70,6 +70,8 @@ struct CameraView: View {
                 Spacer()
                 VStack(spacing: 10) {
                     if CamModel.trackingOffered { RoundButton(icon: "viewfinder", label: text("track"), on: model.tracking != .off) { model.toggleTracking() } }
+                    RoundButton(icon: "figure.walk", label: text("walk"), on: model.walk.rawValue >= Walk.starting.rawValue) { model.toggleWalk() }
+                        .opacity(model.walk == .unsupported ? 0.4 : model.walk == .starting || model.walk == .lost ? 0.7 : 1)
                     Lift(onLift: model.lift)
                 }.opacity(model.armed ? 1 : 0.4)
             }.padding(.horizontal, 12).padding(.bottom, 10).transition(.opacity)
@@ -243,6 +245,10 @@ private struct Message: View {
         case .calibrated: "note_calibrated"
         case .calibrationFailed: "note_calibration_failed"
         case .trackLost: "note_track_lost"
+        case .walkOn: "note_walk_on"
+        case .walkLost: "note_walk_lost"
+        case .walkFailed: "note_walk_failed"
+        case .noWalk: "note_no_walk"
         case nil: nil
         }
     }
@@ -341,7 +347,8 @@ private struct Modes: View {
     }
 }
 
-/// One joystick for each thumb: the left one flies, the right one turns the camera. Between them what the mode is about.
+/// The phone itself turns the camera, so one joystick is enough: it flies. Without the gyro a second one turns the camera.
+/// In the middle is what the mode is about: flying, or the shutter.
 private struct Controls: View {
     @ObservedObject var model: CamModel
 
@@ -349,14 +356,22 @@ private struct Controls: View {
         GeometryReader { g in
             let size = min(104, (g.size.width - 114) / 2)
             let dim = model.armed ? 1 : 0.4, turning = model.tracking.rawValue < Tracking.following.rawValue ? dim : 0.4 // otherwise the PC turns it
-            HStack {
-                stick("move", size, model.move).opacity(dim)
-                Spacer(minLength: 0)
-                if model.photoMode { Shutter { model.shutter() }.opacity(dim) }
-                else { Button { Haptic.tick(); model.center() } label: { ToolFace(icon: "scope", key: "center", on: false) }.frame(width: 74).opacity(turning) }
-                Spacer(minLength: 0)
-                stick("look", size, model.turn).opacity(turning)
-            }.padding(.horizontal, 14).frame(height: g.size.height)
+            let center = Button { Haptic.tick(); model.center() } label: { ToolFace(icon: "scope", key: "center", on: false) }.frame(width: 74).opacity(turning)
+            if model.gyroOn {
+                ZStack {
+                    stick("move", model.photoMode ? size : 108, model.move).opacity(dim).frame(maxWidth: .infinity, alignment: model.photoMode ? .leading : .center)
+                    if model.photoMode { Shutter { model.shutter() }.opacity(dim) }
+                    center.frame(maxWidth: .infinity, alignment: .trailing)
+                }.padding(.horizontal, 14).frame(height: g.size.height)
+            } else {
+                HStack {
+                    stick("move", size, model.move).opacity(dim)
+                    Spacer(minLength: 0)
+                    if model.photoMode { Shutter { model.shutter() }.opacity(dim) } else { center }
+                    Spacer(minLength: 0)
+                    stick("look", size, model.turn).opacity(turning)
+                }.padding(.horizontal, 14).frame(height: g.size.height)
+            }
         }.frame(height: 126)
     }
 
@@ -586,7 +601,7 @@ private struct Tray: View {
                 }
             }.padding(3).background(.white.opacity(0.1), in: Capsule())
             HStack(spacing: 0) {
-                if model.photoMode { tap("scope", "center") { model.center() } }
+                if model.photoMode, !model.gyroOn { tap("scope", "center") { model.center() } }
                 tap("arrow.left.and.right.square", "dolly", on: model.dolly) { model.dolly.toggle() }
                 tap("level", "stabilizer", on: model.settings.steady) { model.settings.steady.toggle() }
                 tap("grid", "grid", on: model.settings.grid) { model.settings.grid.toggle() }

@@ -25,7 +25,7 @@ public record ClipNews(uint Id, string Stage, bool Photo, long Size, double Seco
 public sealed class CamServer : IAsyncDisposable
 {
     public const int DefaultPort = 47800;
-    public const byte Version = 4;
+    public const byte Version = 5;
     static readonly byte[] Hello = [.. "SLOP"u8, Version];
     static readonly TimeSpan ControlTimeout = TimeSpan.FromMilliseconds(300), PhoneTimeout = TimeSpan.FromSeconds(8);
     /// <summary>A recording outlives a lost connection by this much, so that a hiccup does not end it.</summary>
@@ -57,6 +57,8 @@ public sealed class CamServer : IAsyncDisposable
     Tuning? _tuning;
     /// <summary>Raised with freshly measured values, so that they can be kept.</summary>
     public event Action<Tuning>? Calibrated;
+    /// <summary>Whether a freecam that was never measured is measured as soon as it is found.</summary>
+    public bool MeasureByItself { get; set; }
     volatile string _calibration = "idle"; // idle, running, done, failed
 
     public VideoPipeline Video { get; }
@@ -96,7 +98,7 @@ public sealed class CamServer : IAsyncDisposable
         const int sioUdpConnReset = -1744830452; // otherwise a phone that vanished breaks the next receive
         _udp.IOControl(sioUdpConnReset, [0], null);
 
-        Meter = new FrameMeter(game) { Wanted = () => _mapper.WantsTurns, Compare = Compare };
+        Meter = new FrameMeter(game) { Wanted = () => _mapper.WantsTurns || Trace.On, Compare = Compare };
         Freecam = new FreecamGate(game, _sink);
         Freecam.Changed += () =>
         {
@@ -366,8 +368,8 @@ public sealed class CamServer : IAsyncDisposable
                 case ClientMessage.Freecam when body.Length == 1 && _inputEnabled && _calibration != "running":
                     _ = (FreecamWish)body.Span[0] switch
                     {
-                        FreecamWish.Enter => Freecam.EnterAsync(_stop.Token),
-                        FreecamWish.Check => Freecam.CheckAsync(_stop.Token),
+                        FreecamWish.Enter => ThenMeasureAsync(Freecam.EnterAsync(_stop.Token)),
+                        FreecamWish.Check => ThenMeasureAsync(Freecam.CheckAsync(_stop.Token)),
                         FreecamWish.Trust => Task.Run(Freecam.Trust),
                         _ => Freecam.LeaveAsync(_stop.Token),
                     };
@@ -408,6 +410,16 @@ public sealed class CamServer : IAsyncDisposable
         _calibration = found != null ? "done" : "failed";
         return found;
     }
+
+    /// <summary>Right after the freecam was found: how far it turns differs by half from game to game, and the camera is to turn as far as the phone.</summary>
+    async Task ThenMeasureAsync(Task found)
+    {
+        await found;
+        if (!MeasureByItself || _tuning != null || _measured || Freecam.State != FreecamState.On) return;
+        _measured = true; // once; if it does not work out, there is the button
+        await CalibrateAsync();
+    }
+    bool _measured;
 
     void ReceiveUdp()
     {

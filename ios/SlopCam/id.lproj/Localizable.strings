@@ -60,7 +60,7 @@
 "pair_title" = "Buka SlopCam di PC, lalu pindai kodenya";
 "pair_hint" = "HP dan PC harus di WiFi yang sama";
 "pair_wrong" = "Itu kode QR lain. Pindai kode di jendela SlopCam di PC-mu.";
-"pair_permission" = "Kamera hanya dipakai untuk membaca kode di layar PC. Tidak ada yang disimpan atau dikirim.";
+"pair_permission" = "Kamera dipakai untuk membaca kode di layar PC, dan saat AR Walk menyala untuk mengetahui posisi HP di ruangan. Gambarnya tidak pernah keluar dari HP-mu.";
 "pair_allow" = "Izinkan kamera";
 "msg_connecting" = "Menyambung ke %@…";
 "msg_unreachable" = "%@ tidak terjangkau. Pastikan SlopCam terbuka di sana dan keduanya di WiFi yang sama.";
@@ -113,3 +113,10 @@
 "tilt_hint" = "Saat Gyro menyala, kamera miring sejauh HP dimiringkan";
 "stabilizer_hint" = "Getaran tanganmu tidak terlihat";
 "set_speed_hint" = "Freecam game ini tidak bisa terbang lebih cepat dari biasanya.";
+"walk" = "AR Walk";
+"set_walk" = "Walk Scale";
+"walk_hint" = "Berjalanlah membawa HP dan kamera ikut berjalan, berputar persis sejauh HP. Gyro Speed tidak dipakai saat ini menyala.";
+"note_walk_on" = "Silakan berjalan: kamera game ikut ke mana pun HP-mu pergi.";
+"note_walk_lost" = "AR Walk tidak bisa mengenali ruangan. Arahkan kamera belakang HP ke tempat yang terang dan tidak polos, dan jangan tertutup jari.";
+"note_walk_failed" = "AR Walk tidak bisa menyala. Ia butuh izin kamera: lihat Pengaturan, SlopCam.";
+"note_no_walk" = "Device Not Supported: HP ini tidak bisa mengetahui posisinya di ruangan. Joystick dan gyro tetap bisa dipakai.";

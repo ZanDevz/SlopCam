@@ -20,10 +20,10 @@ public class ProtocolTests
         Assert.Equal("2a73ae3953b82327ee96bca8997b9a51", Convert.ToHexStringLower(keys.DeviceId));
         Assert.Equal("51c8bd4676c51b067fabbc00796579ba", Convert.ToHexStringLower(keys.DeviceKey));
         using var udp = new UdpCipher(keys.UdpUp, keys.SessionId);
-        Assert.True(udp.TryOpen(Convert.FromHexString("534301bf991575000000059d9d67828679bbedcf9d4a3a84c957f9bf5f67159e22b81e54d8888dd20dbfe856bd0ed5b7a08c982eff74926a03912f56c0b783de0462da8558c16c77c085"), out var kind, out uint seq, out var content));
+        Assert.True(udp.TryOpen(Convert.FromHexString("534301bf991575000000059d9d65828679bbedcf9d4a3a84c957f9bf5f67159e22b81e54d8888dd20dbfe856bd0ed5b7a08c982eff74926a03918930283b0bb0c6153c0196f7655d7b90d73ebad453a2783492852d54"), out var kind, out uint seq, out var content));
         Assert.Equal((UdpKind.Control, 5u), (kind, seq));
         Assert.True(ControlState.TryRead(content, out var s));
-        Assert.Equal(new ControlState(3, ControlFlags.Aim | ControlFlags.HoldRight, 12.5f, -7.25f, -20, 0.5f, -1, 0, 3, 0.01f, -0.02f, 0.03f, 0.25f), s);
+        Assert.Equal(new ControlState(3, ControlFlags.Aim | ControlFlags.Walk | ControlFlags.HoldRight, 12.5f, -7.25f, -20, 0.5f, -1, 0, 3, 0.01f, -0.02f, 0.03f, 0.25f, 1.5f, -0.25f, 2.75f), s);
         Assert.Equal(content, s.Bytes());
         Assert.True(udp.TryOpen(Convert.FromHexString("534302bf99157500000006dc80a67729ee020729b4d170964e09605188a85fc96c050917bc039a5b4129d95d0e0a27"), out kind, out seq, out content));
         Assert.True(LinkReport.TryRead(content, out var r));

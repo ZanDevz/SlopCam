@@ -209,6 +209,13 @@ public sealed class VideoPipeline(GameWindow game)
         public byte[] ParameterSets => _reader.ParameterSets;
         public string Log { get { lock (_log) return _log.ToString().Trim(); } }
 
+        /// <summary>Windows only takes the wish once the program has opened the graphics card.</summary>
+        static async Task PreferAsync(Process p, CancellationToken ct)
+        {
+            try { for (int i = 0; i < 8 && !Native.PreferOnGraphicsCard(p); i++) await Task.Delay(400, ct); }
+            catch (OperationCanceledException) { }
+        }
+
         public Encoding(string ffmpeg, string arguments, int mbps, Picture picture, CancellationToken ct)
         {
             (Mbps, Picture) = (mbps, picture);
@@ -218,7 +225,7 @@ public sealed class VideoPipeline(GameWindow game)
             }) ?? throw new InvalidOperationException("ffmpeg did not start");
             try { _process.PriorityClass = ProcessPriorityClass.AboveNormal; } // a heavy game must not starve the picture
             catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-            Native.PreferOnGraphicsCard(_process);
+            _ = PreferAsync(_process, ct);
             _process.ErrorDataReceived += (_, e) => { lock (_log) if (e.Data != null && _log.Length < 4000) _log.AppendLine(e.Data); };
             _process.BeginErrorReadLine();
             _reader = new FlvReader(_process.StandardOutput.BaseStream);

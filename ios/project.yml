@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "2.2.1"
-    CURRENT_PROJECT_VERSION: "7"
+    MARKETING_VERSION: "2.3.0"
+    CURRENT_PROJECT_VERSION: "8"
     TARGETED_DEVICE_FAMILY: "1"
 targets:
   SlopCam:
@@ -30,7 +30,7 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIUserInterfaceStyle: Dark
         UIStatusBarHidden: true
-        NSCameraUsageDescription: The camera is only used to read the code on your PC screen.
+        NSCameraUsageDescription: The camera reads the code on your PC screen, and sees where your phone is in the room with AR Walk. Its pictures stay on your phone.
         NSLocalNetworkUsageDescription: SlopCam talks to your PC over your own Wi-Fi.
         NSPhotoLibraryAddUsageDescription: Your clips and photos are saved to your library.
         NSMotionUsageDescription: Turning the phone turns the camera in the game.

@@ -13,7 +13,8 @@
 - Real apps on the PC and the phone, no browser and no HTTPS
 - **Scans first**: SlopCam tries the keys that games use (Shift+P, Shift+Z, Shift+X and more) and finds out whether the freecam can tilt and fly faster. Switched it on yourself? Say so, and SlopCam checks by nudging the camera a little
 - The controls unlock only once freecam is on, so your cursor and player never move by themselves
-- **Two joysticks**: the left one moves, the right one turns the camera without the gyro. Both work together with it
+- **AR Walk**: walk with the phone and the camera in the game walks along, turning exactly as far as the phone. Go close to a wheel, crouch, or walk round the car. Android uses ARCore, the iPhone ARKit, with LiDAR where it has one. The pictures of the phone's camera never leave the phone
+- **One joystick** for going far; you look around with the phone itself. With the gyro off a second joystick turns the camera
 - **Gyro**: an upright phone looks straight ahead, like a real camera. **Gyro On/Off** is at the top. Everything works without a gyro too
 - **Tilt**: lean the phone and the game's camera leans with it, even upside down. Where a game's freecam cannot, SlopCam leans the picture
 - **Center**: straight and level at once
@@ -37,7 +38,7 @@ When freecam comes on, the camera looks at the ground for about a second and ris
 | Android app (10+) | Its connection and motion code has steered Roblox's own freecam in Roblox Studio: 55 fps, with the camera following the movement. By simulation it is now about 0.17 s behind, which keeps it smooth when the game's frame rate varies. It is most exact with Roblox's Maximum Frame Rate set to 60. On one physical phone (Android 16, 2.4 GHz Wi-Fi) the picture ran at about 52 fps without a crash. **Photos have not been confirmed to reach a physical phone's gallery yet.** |
 | iPhone app (iOS 16+) | The code is complete but has **never been built or run**, because that needs a Mac. See below. |
 
-Version 2.2 has not been tried on a physical phone or in a real Roblox game yet; it passes the automatic tests and the whole chain with this project's own sample game. In simulations with trees, buildings and identical cars, following was on the wrong thing in about 0.6 % of the pictures, mostly an identical car parked near where yours went out of sight.
+AR Walk (2.3) finds its position on one physical phone (Android 16), but moving the camera has only been tested with a simulated freecam, where it was about 10 cm off on a walk of two metres. It has not been tried in a real Roblox game yet. In simulations with trees, buildings and identical cars, following was on the wrong thing in about 0.6 % of the pictures, mostly an identical car parked near where yours went out of sight.
 
 AMD and Intel encoders and other people's games have not been tested. Please open an issue if something is wrong.
 

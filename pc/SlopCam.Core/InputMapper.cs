@@ -81,6 +81,9 @@ public sealed class InputMapper(IInputSink sink)
     public double Leans => _traits.Tilts ? _roll.Angle : 0;
     /// <summary>Doublings that the freecam shows more than it was asked for, because the picture is enlarged to have room for leaning.</summary>
     double Widen => _traits.Tilts ? 0 : Math.Log2(Tilt.Steady);
+    readonly WalkKeeper _walk = new();
+    (int Right, int Up, int Ahead) _keys; // that fly the camera just now
+    const float FarthestStep = 2; // metres in one packet; more is a slip of the phone's eye
     double _flies = 1; // what the arrow keys have made of the freecam's speed
 
     double _zoomShift; // doublings that somebody added with the PC's own mouse wheel
@@ -142,6 +145,13 @@ public sealed class InputMapper(IInputSink sink)
         // mean something, so Glide sees to that.
         float yaw = next.Yaw - last.Yaw;
         if (_follow is null && Math.Abs(yaw) <= MaxStepDegrees) TurnBy(yaw);
+
+        if (next.Flags.HasFlag(ControlFlags.Walk) && last.Flags.HasFlag(ControlFlags.Walk) && _pitch.Known)
+        {
+            float right = next.WalkRight - last.WalkRight, up = next.WalkUp - last.WalkUp, ahead = next.WalkAhead - last.WalkAhead;
+            if (Math.Abs(right) + Math.Abs(up) + Math.Abs(ahead) < FarthestStep)
+                _walk.Walk(right, up, ahead, _turn.Coming / CountsPerDegree + _yawWas.Sent - _yawWas.Now);
+        }
 
         double perUnit = Tuning.FovPerNotch / 120 / WheelEffort;
         int wheel = (int)Math.Clamp(Math.Round((Tuning.Effort(Tuning.FovAt(Zoom(next))) - _zoomed) / perUnit), -MaxWheelPerPacket, MaxWheelPerPacket);
@@ -213,6 +223,7 @@ public sealed class InputMapper(IInputSink sink)
     /// <param name="joined">Whether the older picture is the newer one of the last call.</param>
     public void Turned((double Yaw, double Pitch)? turn, double age, bool joined)
     {
+        if (Trace.On) Trace.Write($"turned {turn?.Yaw ?? 999:0.000} {turn?.Pitch ?? 999:0.000} at {_clock - age:0.000} now {_clock:0.000} joined {(joined ? 1 : 0)} path {_yawWas.At(_clock - age):0.000} {_pitchWas.At(_clock - age):0.000} phone {_now.Yaw:0.000} {_now.Pitch:0.000} looks {_pitch.Looks:0.00} known {(_pitch.Known ? 1 : 0)} fps {_fps:0.0} turns {Turns:0.00} fov {Fov:0.0} leans {Leans:0.0} flew {Math.Min(99, _clock - _flewAt):0.0}");
         bool first = !joined || _gap;
         _gap = true;
         // Flying moves the things in the picture, too, and following measures by itself.
@@ -263,7 +274,9 @@ public sealed class InputMapper(IInputSink sink)
         _pitch.Moved(-dy / counts / PitchRatio, dt, Tuning.LagSeconds);
         _follow?.Moved(dx / counts, -dy / counts / PitchRatio, dt);
         _clock += dt;
+        double looked = _yawWas.Now;
         _yawWas.Turn(dx / counts, dt, Tuning.LagSeconds, _clock);
+        _walk.Step(dt, _yawWas.Now - looked, _pitch.Looks, Leans, _keys, WalkKeeper.FullSpeed * _flies * (_down.Contains(Key.Shift) ? _traits.SlowBy : 1));
         _pitchWas.Turn(-dy / counts / PitchRatio, dt, Tuning.LagSeconds, _clock);
         if (_down.Count > 0) _flewAt = _clock;
         if (_traits.Tilts) _roll.Step(_now.Roll, _traits.TiltRate / Tuning.Slowdown(Fov), _traits.Level, Tuning.LagSeconds, Fps, dt);
@@ -275,22 +288,40 @@ public sealed class InputMapper(IInputSink sink)
     {
         if (!_hasBaseline) return;
         double speed = _now.Speed > 0 ? Math.Clamp(_now.Speed, 0.03, 4) : 1, share = speed;
-        bool moving = Math.Abs(_now.MoveX) + Math.Abs(_now.MoveY) + Math.Abs(_now.MoveZ) > 0.06;
+        bool moving = Math.Abs(_now.MoveX) + Math.Abs(_now.MoveY) + Math.Abs(_now.MoveZ) > 0.06, walks = _now.Flags.HasFlag(ControlFlags.Walk) && _follow is null;
         if (_traits.Faster)
         {
-            double wanted = speed < 1 ? _flies : speed, left = wanted - _flies, step = ArrowGain * TickInterval.TotalSeconds;
+            double wanted = walks && !moving ? WalkKeeper.Level : speed < 1 ? walks ? 1 : _flies : speed, left = wanted - _flies, step = ArrowGain * TickInterval.TotalSeconds;
             int way = Math.Abs(left) < step * 0.6 ? 0 : Math.Sign(left);
             _flies = Math.Clamp(_flies + way * step, 0.01, 4);
             Axis(way, Key.Up, Key.Down);
             share = speed / _flies;
         }
+        bool mayShift = !(_traits.Tilts && _traits.Toggle is Key.Z or Key.C or Key.X);
+        if (walks && !moving)
+        {
+            double press = WalkKeeper.FullSpeed * _flies * TickInterval.TotalSeconds;
+            var (right, up, ahead, gently) = _walk.Keys(press, mayShift ? press * _traits.SlowBy : press);
+            Set(Key.Shift, gently);
+            if (Trace.On && (right, up, ahead) != default) Trace.Write($"walk {_now.WalkRight:0.00} {_now.WalkUp:0.00} {_now.WalkAhead:0.00} keys {right} {up} {ahead} {(gently ? "slow" : "")} at {_flies:0.00}");
+            Fly(right, up, ahead);
+            return;
+        }
+        var ride = _walk.Ride();
+        double along = walks ? 1 / (WalkKeeper.FullSpeed * speed) : 0;
         // Where the freecam's own slow key does it, flying stays smooth. Not if that key would turn the tilting keys into the one that ends the freecam.
-        bool slow = moving && _traits.SlowBy < 0.9 && share <= _traits.SlowBy * 1.1 && !(_traits.Tilts && _traits.Toggle is Key.Z or Key.C or Key.X);
+        bool slow = moving && _traits.SlowBy < 0.9 && share <= _traits.SlowBy * 1.1 && mayShift;
         Set(Key.Shift, slow);
         if (slow) share /= _traits.SlowBy;
-        Axis(_x.Step(_now.MoveX, share), Key.D, Key.A);
-        Axis(_y.Step(_now.MoveY, share), Key.W, Key.S);
-        Axis(_z.Step(_now.MoveZ, share), Key.E, Key.Q);
+        Fly(_x.Step((float)(_now.MoveX + ride.Right * along), share), _z.Step((float)(_now.MoveZ + ride.Up * along), share), _y.Step((float)(_now.MoveY + ride.Ahead * along), share));
+    }
+
+    void Fly(int right, int up, int ahead)
+    {
+        _keys = (right, up, ahead);
+        Axis(right, Key.D, Key.A);
+        Axis(ahead, Key.W, Key.S);
+        Axis(up, Key.E, Key.Q);
     }
 
     /// <summary>How much faster the freecam gets for each second that an arrow key is held.</summary>
@@ -303,6 +334,8 @@ public sealed class InputMapper(IInputSink sink)
         _roll.Release();
         foreach (var k in _down.ToArray()) Set(k, false);
         SetRight(false);
+        _keys = default;
+        _walk.Forget();
         (_turn, _tilt) = (new(), new());
         _hasBaseline = false;
         _pace = _turned = 0;

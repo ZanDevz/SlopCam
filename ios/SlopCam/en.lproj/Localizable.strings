@@ -60,7 +60,7 @@
 "pair_title" = "Open SlopCam on your PC and scan its code";
 "pair_hint" = "Phone and PC must be on the same Wi-Fi";
 "pair_wrong" = "That is a different QR code. Scan the one in the SlopCam window on your PC.";
-"pair_permission" = "The camera is only used to read the code on your PC screen. Nothing is stored or sent.";
+"pair_permission" = "The camera reads the code on your PC screen, and with AR Walk it sees where your phone is in the room. Its pictures never leave your phone.";
 "pair_allow" = "Allow camera";
 "msg_connecting" = "Connecting to %@…";
 "msg_unreachable" = "Cannot reach %@. Check that SlopCam is open there and both are on the same Wi-Fi.";
@@ -113,3 +113,10 @@
 "tilt_hint" = "With Gyro on, the camera leans as far as the phone";
 "stabilizer_hint" = "Takes the trembling out of your hand";
 "set_speed_hint" = "This game's freecam cannot fly faster than usual.";
+"walk" = "AR Walk";
+"set_walk" = "Walk Scale";
+"walk_hint" = "Walk with the phone and the camera walks along, turning exactly as far as the phone. Gyro Speed does not count then.";
+"note_walk_on" = "Walk around: the game's camera goes where your phone goes.";
+"note_walk_lost" = "AR Walk cannot make out the room. Point the phone's back camera at something bright with a pattern, not at a plain wall, and keep it uncovered.";
+"note_walk_failed" = "AR Walk could not start. It needs the camera permission: see Settings, SlopCam.";
+"note_no_walk" = "Device Not Supported: this phone cannot tell where it is in the room. The joystick and the gyro still work.";

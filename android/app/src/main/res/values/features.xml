@@ -4,6 +4,8 @@
     <string name="app_name" translatable="false">SlopCam</string>
     <string name="move" translatable="false">Move</string>
     <string name="look" translatable="false">Look</string>
+    <string name="walk" translatable="false">AR Walk</string>
+    <string name="set_walk" translatable="false">Walk Scale</string>
     <string name="rise" translatable="false">Up</string>
     <string name="sink" translatable="false">Down</string>
     <string name="zoom" translatable="false">Zoom</string>

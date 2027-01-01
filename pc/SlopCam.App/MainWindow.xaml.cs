@@ -49,6 +49,7 @@ public partial class MainWindow : Window
         _server.Freecam.Usual = SavedLetter.Load();
         _server.Tuning = SavedTuning.Load();
         _server.Calibrated += SavedTuning.Save;
+        _server.MeasureByItself = true;
         _server.KeepCopies = SavedKeep.Load();
         _server.Changed += () => Dispatcher.BeginInvoke(ShowState);
         _server.Freecam.Changed += () => SavedLetter.Save(_server.Freecam.Usual);

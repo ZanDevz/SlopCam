@@ -169,22 +169,26 @@ class UdpCipher(key: ByteArray, private val session: Int) {
 /**
  * Everything the phone's controls say right now. Angles and zoom are running totals, so lost packets cost nothing.
  * [pose] tells how far the camera leans, which the PC does with the game's own keys if it has them, and how the picture shakes.
- * [speed] is how fast the camera flies, as a share of the game's own speed.
+ * [speed] is how fast the camera flies, as a share of the game's own speed. The last three are metres that somebody walked
+ * with the phone, in all: see [Steps].
  */
 data class ControlState(
     val epoch: Int = 0, val flags: Int = 0,
     val yaw: Float = 0f, val pitch: Float = 0f,
     val moveX: Float = 0f, val moveY: Float = 0f, val moveZ: Float = 0f,
     val zoom: Float = 0f, val pose: Pose = Pose(), val speed: Float = 1f,
+    val walkRight: Float = 0f, val walkUp: Float = 0f, val walkAhead: Float = 0f,
 ) {
     fun bytes(): ByteArray = ByteBuffer.allocate(SIZE)
         .put(epoch.toByte()).putShort(flags.toShort())
         .putFloat(yaw).putFloat(pitch).putFloat(pose.angle).putFloat(moveX).putFloat(moveY).putFloat(moveZ).putFloat(zoom)
-        .putFloat(pose.x).putFloat(pose.y).putFloat(pose.room).putFloat(speed).array()
+        .putFloat(pose.x).putFloat(pose.y).putFloat(pose.room).putFloat(speed)
+        .putFloat(walkRight).putFloat(walkUp).putFloat(walkAhead).array()
 
     companion object {
-        const val SIZE = 47
+        const val SIZE = 59
         const val AIM = 1
+        const val WALK = 2
         const val HOLD_RIGHT = 16
     }
 }

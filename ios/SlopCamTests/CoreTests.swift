@@ -15,12 +15,12 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(Identity(text: keys.identity.text), keys.identity)
         for bad in ["", "12", String(repeating: "zz", count: 32), String(repeating: "1", count: 63)] { XCTAssertNil(Identity(text: bad)) }
         var sender = UdpCipher(key: keys.udpUp, session: keys.sessionId)
-        let state = ControlState(epoch: 3, flags: [.aim, .holdRight], yaw: 12.5, pitch: -7.25, moveX: 0.5, moveY: -1, moveZ: 0, zoom: 3,
-                                 pose: Pose(angle: -20, x: 0.01, y: -0.02, room: 0.03), speed: 0.25)
-        XCTAssertEqual(state.bytes.count, 47)
+        let state = ControlState(epoch: 3, flags: [.aim, .walk, .holdRight], yaw: 12.5, pitch: -7.25, moveX: 0.5, moveY: -1, moveZ: 0, zoom: 3,
+                                 pose: Pose(angle: -20, x: 0.01, y: -0.02, room: 0.03), speed: 0.25, walkRight: 1.5, walkUp: -0.25, walkAhead: 2.75)
+        XCTAssertEqual(state.bytes.count, 59)
         for _ in 0..<5 { _ = try sender.seal(1, state.bytes) }
         let packet = try sender.seal(UdpCipher.Kind.control, state.bytes)
-        XCTAssertEqual(hex(packet), "534301bf991575000000059d9d67828679bbedcf9d4a3a84c957f9bf5f67159e22b81e54d8888dd20dbfe856bd0ed5b7a08c982eff74926a03912f56c0b783de0462da8558c16c77c085")
+        XCTAssertEqual(hex(packet), "534301bf991575000000059d9d65828679bbedcf9d4a3a84c957f9bf5f67159e22b81e54d8888dd20dbfe856bd0ed5b7a08c982eff74926a03918930283b0bb0c6153c0196f7655d7b90d73ebad453a2783492852d54")
         XCTAssertEqual(sender.open(packet)?.content, state.bytes)
         for i in packet.indices { var bad = packet; bad[i] ^= 0x40; XCTAssertNil(sender.open(bad)) }
         let mark = Data(stride(from: 0, to: 88, by: 2).map { i in UInt8(Array("534305bf991575000000096eac89b0237983bf33d1762fcbaab49d5b9e32f88f76a87cb1dea90c6afbbd9109")[i...i + 1].map(String.init).joined(), radix: 16)! })
@@ -278,5 +278,30 @@ final class CoreTests: XCTestCase {
 
     func testZoomTextLooksLikeACamera() {
         XCTAssertEqual([0.5, 1, 1.5, 2.04, 5].map { zoomText($0) }, [".5", "1", "1.5", "2", "5"])
+    }
+
+    /// The same as in WalkTest.kt.
+    func testStepsCountFromTheWayThePhoneIsHeld() {
+        var steps = Steps(), time = 0.0
+        func at(_ p: SIMD3<Double>, yaw: Double = 0, pitch: Double = 0) {
+            let a = yaw * .pi / 180, b = pitch * .pi / 180
+            time += 0.033
+            steps.at(p, view: [sin(a) * cos(b), sin(b), -cos(a) * cos(b)], top: [-sin(a) * sin(b), cos(b), cos(a) * sin(b)], time: time)
+        }
+        for pitch in [0.0, -60, -90, 45, 88] {
+            for yaw in [0.0, 90, 215] {
+                steps.lost()
+                let before = steps, w = yaw * .pi / 180
+                at([0, 0, 0], yaw: yaw, pitch: pitch)
+                for i in 1...20 { at([0.05 * sin(w) + 0.02 * cos(w), -0.01, -0.05 * cos(w) + 0.02 * sin(w)] * Double(i), yaw: yaw, pitch: pitch) }
+                XCTAssertEqual(steps.side - before.side, 0.4, accuracy: 0.002)
+                XCTAssertEqual(steps.up - before.up, -0.2, accuracy: 0.002)
+                XCTAssertEqual(steps.ahead - before.ahead, 1, accuracy: 0.002)
+            }
+        }
+        steps = Steps(); time = 0
+        at([0, 0, 0]); at([0, 0, -1]) // it recognised the room
+        XCTAssertEqual(steps.ahead, 0)
+        at([0, 0, -1.1]); XCTAssertEqual(steps.ahead, 0.1, accuracy: 0.002)
     }
 }

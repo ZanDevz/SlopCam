@@ -3,7 +3,7 @@
     <string name="pair_title">Buka SlopCam di PC, lalu pindai kodenya</string>
     <string name="pair_hint">HP dan PC harus di WiFi yang sama</string>
     <string name="pair_wrong">Itu kode QR lain. Pindai kode di jendela SlopCam di PC-mu.</string>
-    <string name="pair_permission">Kamera hanya dipakai untuk membaca kode di layar PC. Tidak ada yang disimpan atau dikirim.</string>
+    <string name="pair_permission">Kamera dipakai untuk membaca kode di layar PC, dan saat AR Walk menyala untuk mengetahui posisi HP di ruangan. Gambarnya tidak pernah keluar dari HP-mu.</string>
     <string name="pair_allow">Izinkan kamera</string>
     <string name="msg_connecting">Menyambung ke %1$s…</string>
     <string name="msg_unreachable">%1$s tidak terjangkau. Pastikan SlopCam terbuka di sana dan keduanya di WiFi yang sama.</string>
@@ -59,4 +59,9 @@
     <string name="tilt_hint">Saat Gyro menyala, kamera miring sejauh HP dimiringkan</string>
     <string name="stabilizer_hint">Getaran tanganmu tidak terlihat</string>
     <string name="set_speed_hint">Freecam game ini tidak bisa terbang lebih cepat dari biasanya.</string>
+    <string name="note_walk_on">Silakan berjalan: kamera game ikut ke mana pun HP-mu pergi.</string>
+    <string name="note_walk_lost">AR Walk tidak bisa mengenali ruangan. Arahkan kamera belakang HP ke tempat yang terang dan tidak polos, dan jangan tertutup jari.</string>
+    <string name="note_walk_failed">AR Walk tidak bisa menyala. Ia butuh izin kamera, dan kameranya tidak boleh sedang dipakai aplikasi lain.</string>
+    <string name="note_no_walk">Device Not Supported: HP ini tidak punya ARCore, jadi posisinya di ruangan tidak diketahui. Joystick dan gyro tetap bisa dipakai.</string>
+    <string name="walk_hint">Berjalanlah membawa HP dan kamera ikut berjalan, berputar persis sejauh HP. Gyro Speed tidak dipakai saat ini menyala.</string>
 </resources>

@@ -50,6 +50,7 @@ class ScreensTest {
         val pinches = mutableListOf<Float>()
         override fun toggleGyro() { calls += "gyro" }
         override fun center() { calls += "center" }
+        override fun toggleWalk() { calls += "walk" }
         override fun setShake(shake: Shake) { calls += "shake $shake" }
         override fun toggleDolly() { calls += "dolly" }
         override fun toggleFreecam() { calls += "freecam" }
@@ -94,7 +95,7 @@ class ScreensTest {
         }
     }
 
-    @Test fun live() = shoot("live") { CameraScreen(ui, act) { Picture(it) } }
+    @Test fun live() = shoot("live") { CameraScreen(ui.copy(walk = Walk.ON, settings = Settings(grid = true)), act) { Picture(it) } }
 
     @Test fun zooming() = shoot("live_zoom") {
         CameraScreen(ui.copy(zoom = 1.7f, settings = Settings(grid = true)), act, wheelOpen = true) { Picture(it) }
@@ -159,6 +160,8 @@ class ScreensTest {
         compose.setContent { CameraScreen(ui, act) { Box(it) } }
         compose.onNodeWithText("Center").performClick()
         compose.onNodeWithText("Gyro On").performClick()
+        compose.onNodeWithContentDescription("AR Walk").performClick()
+        compose.onNodeWithContentDescription("Look").assertDoesNotExist()
         compose.onNodeWithContentDescription("Slow").performClick()
         compose.onNodeWithContentDescription("Effects").performClick()
         compose.onNodeWithText("Stabilizer").performClick()
@@ -166,7 +169,7 @@ class ScreensTest {
         compose.onNodeWithContentDescription("Effects").performClick()
         compose.onNodeWithText("PHOTO").performClick()
         compose.onNodeWithContentDescription("Zoom 2×").performClick()
-        assertEquals(listOf("center", "gyro", "slow", "stabilizer", "shake CAR", "photo true"), act.calls)
+        assertEquals(listOf("center", "gyro", "walk", "slow", "stabilizer", "shake CAR", "photo true"), act.calls)
         assertEquals(listOf(2f), act.zooms)
 
         compose.onNodeWithContentDescription("Move").performTouchInput { down(center); moveBy(Offset(0f, -400f)); up() }
@@ -196,6 +199,7 @@ class ScreensTest {
 
     @Test fun steeringAndPicking() {
         var ui by androidx.compose.runtime.mutableStateOf(ui)
+        ui = ui.copy(gyroOn = false)
         compose.setContent { CameraScreen(ui, act) { Box(it) } }
         compose.onNodeWithContentDescription("Look").performTouchInput { down(center); moveBy(Offset(400f, 0f)); moveBy(Offset(-400f, -400f)); up() }
         assertEquals("right is positive", 1f, act.turns.maxOf { it.first }, 0.001f); assertEquals("and so is up", 1f, act.turns.maxOf { it.second }, 0.001f); assertEquals("letting go stops", 0f to 0f, act.turns.last())
@@ -223,9 +227,22 @@ class ScreensTest {
         assertTrue("and leaves the view alone", act.looks.isEmpty())
     }
 
+    @Test fun oneJoystickIsEnoughWithTheGyro() {
+        var photo by androidx.compose.runtime.mutableStateOf(false)
+        compose.setContent { CameraScreen(ui.copy(photoMode = photo, walk = Walk.ON), act) { Box(it) } }
+        fun x(name: String) = compose.onNodeWithContentDescription(name).fetchSemanticsNode().boundsInRoot.center.x
+        val middle = compose.onRoot().fetchSemanticsNode().boundsInRoot.center.x
+        assertEquals(middle, x("Move"), 2f)
+        photo = true; compose.waitForIdle()
+        assertEquals(middle, x("Take Photo"), 2f)
+        assertTrue(x("Move") < middle * 0.5f)
+        compose.onNodeWithText("Center").performClick()
+        assertEquals(listOf("center"), act.calls)
+    }
+
     @Test fun thePhotoButtonSitsBetweenTheJoysticks() {
         var photo by androidx.compose.runtime.mutableStateOf(false)
-        compose.setContent { CameraScreen(ui.copy(photoMode = photo), act) { Box(it) } }
+        compose.setContent { CameraScreen(ui.copy(photoMode = photo, gyroOn = false), act) { Box(it) } }
         fun x(name: String) = compose.onNodeWithContentDescription(name).fetchSemanticsNode().boundsInRoot.center.x
         val middle = compose.onRoot().fetchSemanticsNode().boundsInRoot.center.x
         assertTrue(x("Move") < middle * 0.5f && x("Look") > middle * 1.5f)

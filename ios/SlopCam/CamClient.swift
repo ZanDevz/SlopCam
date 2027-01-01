@@ -126,7 +126,7 @@ final class CamClient: @unchecked Sendable {
 
     private func serve(_ c: NWConnection, host: String) async throws -> Link {
         let hello = Data(try await read(c, 5))
-        guard hello == Data("SLOP".utf8) + [4] else { return .outdated }
+        guard hello == Data("SLOP".utf8) + [5] else { return .outdated }
         let serverNonce = Data(try await read(c, SessionKeys.nonceSize)), serverPublic = Data(try await read(c, SessionKeys.publicKeySize))
         let nonce = Data((0..<SessionKeys.nonceSize).map { _ in UInt8.random(in: .min ... .max) }) // the system's secure generator
         let own = Ephemeral()

@@ -13,7 +13,8 @@
 - Aplikasi sungguhan di PC dan HP, tanpa browser dan tanpa HTTPS
 - **Scan dulu, baru freecam**: SlopCam mencoba tombol yang biasa dipakai game (Shift+P, Shift+Z, Shift+X, dan lainnya), lalu mengecek apakah freecam-nya bisa miring dan terbang lebih cepat. Freecam-nya kamu nyalakan sendiri? Tekan **Sudah menyala**, dan SlopCam memeriksanya dengan menggoyang kamera sedikit
 - Kontrol baru terbuka setelah freecam menyala, jadi kursor dan pemainmu tidak pernah bergerak sendiri
-- **Dua joystick**: kiri untuk bergerak, kanan untuk memutar kamera tanpa gyro. Keduanya bisa dipakai bersama gyro
+- **AR Walk**: berjalanlah membawa HP, dan kamera di game ikut berjalan. Dekatkan HP ke "ban" mobil, jongkok, atau kelilingi mobilnya: kameranya ikut, dan berputar persis sejauh HP. Android memakai ARCore, iPhone memakai ARKit dengan LiDAR kalau ada. Gambar dari kamera HP tidak pernah keluar dari HP
+- **Satu joystick** untuk bergerak jauh; arah pandang dari HP-mu sendiri. Kalau gyro mati, muncul joystick kedua untuk memutar kamera
 - **Gyro**: HP tegak berarti kamera lurus ke depan, seperti kamera sungguhan. Tombol **Gyro On/Off** ada di atas. Tanpa gyro pun semuanya bisa dipakai
 - **Tilt**: miringkan HP, dan kamera game ikut miring, sampai terbalik sekalipun. Kalau freecam game itu tidak bisa miring, SlopCam memiringkan gambarnya
 - **Center**: kamera kembali lurus ke cakrawala. Ia menunduk ke tanah sebentar dulu, karena hanya di situ arahnya pasti
@@ -36,7 +37,7 @@ Begitu freecam menyala, kamera menunduk ke tanah sekitar satu detik lalu naik la
 | Aplikasi Android 10+ | Kode sambungan dan geraknya sudah mengendalikan freecam asli Roblox di Roblox Studio: 55 fps, dan kamera mengikuti gerakan. Jedanya sekarang sekitar 0,17 detik menurut simulasi, supaya gerakannya halus saat fps game naik-turun. Paling pas dengan Maximum Frame Rate 60 di pengaturan Roblox. Di satu HP fisik (Android 16, WiFi 2,4 GHz), gambarnya sekitar 52 fps tanpa crash. **Foto belum dipastikan sampai ke galeri HP fisik.** |
 | Aplikasi iPhone (iOS 16+) | Kodenya lengkap, tetapi **belum pernah dibangun atau dijalankan**, karena butuh Mac. Lihat di bawah. |
 
-Versi 2.2 belum dicoba di HP fisik maupun di game Roblox sungguhan; yang sudah lulus adalah tes otomatis dan rangkaian penuh dengan game contoh milik proyek ini. Fitur mengikuti benda (Track) disimpan dulu; lihat [docs/ARSIP-TRACK.md](docs/ARSIP-TRACK.md).
+AR Walk (2.3) sudah mengenali posisi di satu HP fisik (Android 16), tetapi jalannya kamera baru dites dengan freecam tiruan: meleset sekitar 10 cm saat berjalan dua meter. Di game Roblox sungguhan belum dicoba. Fitur mengikuti benda (Track) disimpan dulu; lihat [docs/ARSIP-TRACK.md](docs/ARSIP-TRACK.md).
 
 Encoder AMD dan Intel, dan game milik orang lain, belum diuji. Kalau ada yang tidak beres, buka issue.
 

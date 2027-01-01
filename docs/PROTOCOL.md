@@ -61,7 +61,7 @@ next part after every 64 KB, and carries on where it stopped after a reconnect.
 
 | Kind | Direction | Content |
 | --- | --- | --- |
-| 1 control | up, 120 a second | the state below, 47 bytes |
+| 1 control | up, 120 a second | the state below, 59 bytes |
 | 2 report | up, at least every 45 ms | clock (`u32` ms), received, lost, queue in ms (`u16`), key frame wanted (`u8`), count (`u8`), missing sequence numbers (`u32` each, up to 64) |
 | 3 video | down | frame (`u32`), part, parts (`u16`), key (`u8`), time (`i64`), sent at (`u32` ms), width, height (`u16`), up to 1180 bytes of H.264 |
 | 4 echo | down | the clock of a report, to measure the ping |
@@ -72,7 +72,7 @@ Missing packets are sent again when asked for, for up to 0.7 seconds. Only then 
 | Control field | Type | Meaning |
 | --- | --- | --- |
 | epoch | `u8` | changes when the phone starts counting from zero again |
-| flags | `u16` | 1 aim, 16 hold right mouse |
+| flags | `u16` | 1 aim, 2 walk (the phone knows where it is in the room), 16 hold right mouse |
 | yaw, pitch | `f32` | running totals in degrees, not since the last packet. Yaw counts from the start; pitch 0 is 10 degrees below the horizon |
 | tilt | `f32` | how far the phone leans, clockwise, in degrees, all the way round |
 | moveX, moveY, moveZ | `f32` | -1 to 1 |
@@ -80,6 +80,7 @@ Missing packets are sent again when asked for, for up to 0.7 seconds. Only then 
 | shakeX, shakeY | `f32` | how far the view is moved right and down, in heights of the shown picture |
 | room | `f32` | the most that the shake moves it; the picture is enlarged by as much, so that no edge shows |
 | speed | `f32` | how fast to fly: 1 is the game's own speed, 0.03 to 4 |
+| walkRight, walkUp, walkAhead | `f32` | metres that somebody walked with the phone, in all: to its right, up, and ahead along the ground, each as it was held at that moment |
 
 Where the freecam can lean (`tilts`), the PC leans the game's own camera and the picture is left as it is. Elsewhere the phone turns
 its picture, and the PC the recordings (after they end) and photos. Shakes never reach the game, because every freecam smooths them
@@ -90,6 +91,10 @@ Angles and zoom are running totals. A lost packet therefore costs nothing: the n
 Yaw is sent on as differences: which way is north means nothing. Pitch must agree with the game, which never tells where its camera
 looks. So `PitchKeeper` pushes the camera to the ground once when freecam comes on, and from there works out where it is, with the
 freecam's spring and its stops at straight up and down. Near those stops it pushes against them again, which wipes out any error.
+
+The PC only counts a step between two packets that both say walk, and none longer than two metres. `WalkKeeper` knows the spring of the
+freecam, so it works out where the camera will come to rest and presses the keys for a moment whenever that is not yet where the phone
+is. Walking, the freecam is kept at a quarter of its speed (one metre is 3.57 studs), and Shift makes the steps finer still.
 
 If no packet arrives for 300 ms, the PC releases every key and mouse button.
 
@@ -128,6 +133,7 @@ The result is kept while that game's window is open. After "I switched it on" on
 | Phone | Sent to Roblox |
 | --- | --- |
 | Gyro, finger or the Look joystick | hold right mouse and move |
+| Walking with the phone | W A S D, E and Q, in short presses |
 | Move joystick | W A S D, pulsed so half a push gives about half speed |
 | Rise, sink | E, Q |
 | Slow, and speeds below 1 | Shift, pulsed where that is not exactly right |

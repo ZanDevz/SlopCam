@@ -75,12 +75,14 @@ data class CamUi(
     /** Width by height of all that was filmed; [aspect] is the part in the middle that shows. */
     val filmed: Float = aspect, val slow: Boolean = false, val tracking: Tracking = Tracking.OFF,
     val scan: Scan = Scan(), val traits: Traits = Traits(), val look: PhotoLook = PhotoLook.ORIGINAL,
+    val walk: Walk = Walk.OFF,
 )
 
 /** Everything it can do. */
 interface CamActions {
     fun toggleGyro()
     fun center()
+    fun toggleWalk()
     fun setShake(shake: Shake)
     fun toggleDolly()
     fun toggleFreecam()
@@ -155,6 +157,7 @@ fun CameraScreen(ui: CamUi, act: CamActions, trayOpen: Boolean = false, wheelOpe
                         } else Spacer(Modifier)
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             if (CamViewModel.TRACKING) RoundButton(R.drawable.ic_track, stringResource(R.string.track), Modifier.alpha(dim), ui.tracking != Tracking.OFF, act::toggleTracking)
+                            RoundButton(R.drawable.ic_walk, stringResource(R.string.walk), Modifier.alpha(if (ui.walk == Walk.UNSUPPORTED) 0.4f else if (ui.walk == Walk.STARTING || ui.walk == Walk.LOST) 0.7f else 1f), ui.walk >= Walk.STARTING, act::toggleWalk)
                             Lift(stringResource(R.string.rise), stringResource(R.string.sink), Modifier.alpha(dim), act::lift)
                         }
                     }
@@ -181,12 +184,21 @@ fun CameraScreen(ui: CamUi, act: CamActions, trayOpen: Boolean = false, wheelOpe
     }
 }
 
-/** One joystick for each thumb: the left one flies, the right one turns the camera. Between them what the mode is about. */
+/**
+ * The phone itself turns the camera, so one joystick is enough: it flies. Without the gyro a second one turns the camera.
+ * In the middle is what the mode is about: flying, or the shutter.
+ */
 @Composable
 private fun Controls(ui: CamUi, act: CamActions, dim: Float) {
     BoxWithConstraints(Modifier.fillMaxWidth().height(126.dp)) {
         val size = minOf(104.dp, (maxWidth - 74.dp - 40.dp) / 2)
         val turning = if (ui.tracking < Tracking.FOLLOWING) dim else 0.4f // otherwise the PC turns it
+        if (ui.gyroOn) {
+            Stick(stringResource(R.string.move), if (ui.photoMode) size else 108.dp, Modifier.align(if (ui.photoMode) Alignment.CenterStart else Alignment.Center).padding(start = if (ui.photoMode) 14.dp else 0.dp).alpha(dim), act::move)
+            if (ui.photoMode) Shutter(stringResource(R.string.take_photo), Modifier.align(Alignment.Center).alpha(dim), act::shutter)
+            Tool(R.drawable.ic_center, stringResource(R.string.center), Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).width(74.dp).alpha(turning), onClick = act::center)
+            return@BoxWithConstraints
+        }
         Stick(stringResource(R.string.move), size, Modifier.align(Alignment.CenterStart).padding(start = 14.dp).alpha(dim), act::move)
         Stick(stringResource(R.string.look), size, Modifier.align(Alignment.CenterEnd).padding(end = 14.dp).alpha(turning), act::turn)
         if (ui.photoMode) Shutter(stringResource(R.string.take_photo), Modifier.align(Alignment.Center).alpha(dim), act::shutter)
@@ -240,7 +252,7 @@ private fun Tray(ui: CamUi, act: CamActions) = Column(Modifier.padding(horizonta
     }
     Row(Modifier.padding(top = 6.dp)) {
         val w = Modifier.weight(1f)
-        if (ui.photoMode) Tool(R.drawable.ic_center, stringResource(R.string.center), w, onClick = act::center)
+        if (ui.photoMode && !ui.gyroOn) Tool(R.drawable.ic_center, stringResource(R.string.center), w, onClick = act::center)
         Tool(R.drawable.ic_dolly, stringResource(R.string.dolly), w, ui.dolly, act::toggleDolly)
         Tool(R.drawable.ic_stabilizer, stringResource(R.string.stabilizer), w, ui.settings.steady, act::toggleStabilizer)
         Tool(R.drawable.ic_grid, stringResource(R.string.grid), w, ui.settings.grid, act::toggleGrid)
@@ -283,6 +295,10 @@ private fun BoxScope.Message(ui: CamUi, act: CamActions) {
         Note.CALIBRATED -> R.string.note_calibrated
         Note.CALIBRATION_FAILED -> R.string.note_calibration_failed
         Note.TRACK_LOST -> R.string.note_track_lost
+        Note.WALK_ON -> R.string.note_walk_on
+        Note.WALK_LOST -> R.string.note_walk_lost
+        Note.WALK_FAILED -> R.string.note_walk_failed
+        Note.NO_WALK -> R.string.note_no_walk
         null -> null
     }
     // "Turn the freecam on first" already stands there, together with the button that does it.

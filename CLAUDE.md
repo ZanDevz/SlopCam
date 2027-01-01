@@ -5,6 +5,7 @@ Phone as a camera for Roblox freecam. PC program (C#, WPF), Android app (Kotlin,
 - Build, test and release: `tools/slopcam.ps1` (see `docs/PENGEMBANGAN.md`). Wire format: `docs/PROTOCOL.md`; a change to it needs a new protocol version in all three apps and new reference vectors in all three test suites.
 - `MotionEngine.kt` / `.swift`, `Tilt.kt` / `.swift` / `Tilt.cs` and the photo filters in `PhotoLook.kt` / `.swift` / `Look.cs` hold the same maths. Change them together.
 - Tilt goes to the game's own camera with its C and Z keys (`RollKeeper`) where the scan found that it can; only elsewhere the picture is turned. Shakes are always done to the picture: freecams smooth them away.
+- AR Walk (`WalkTracker`, `Steps`, `WalkKeeper`): the phone sends metres walked as running totals in its own directions; the PC presses keys by a model of the freecam's spring. While it is on, turning is 1:1 (`exact`). The camera's pictures never leave the phone. With the gyro on there is one joystick (Move), without it also Look.
 - Tilting is by gyro only, without buttons, and works past 90 degrees. Feature names are English in every language.
 - `GameScan` must leave the game as it found it (level, at its own speed), also when it could not tell. Try changes with `--scan-dry`, seeds 5 to 8.
 - Pitch is absolute: an upright phone looks at the horizon, wherever it was when the freecam started (it often lies on the table then). Only "center" changes that. Test leaned back 30 to 68 degrees too, not only upright.

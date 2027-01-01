@@ -23,10 +23,10 @@ class CoreTest {
         assertEquals("0a2805ed30cebd8e68adcfca09c06c3aa181b7bc31d2a8b7a39c70d43240fd3d", keys.clientProof.hex())
         assertEquals("4a357a930ca67711455db25c4e1ac00bbf402161246a4989982280790aef91a9", keys.serverProof.hex())
         val sender = UdpCipher(keys.udpUp, keys.sessionId)
-        val state = ControlState(3, ControlState.AIM or ControlState.HOLD_RIGHT, 12.5f, -7.25f, 0.5f, -1f, 0f, 3f, Pose(-20f, 0.01f, -0.02f, 0.03f), 0.25f)
+        val state = ControlState(3, ControlState.AIM or ControlState.WALK or ControlState.HOLD_RIGHT, 12.5f, -7.25f, 0.5f, -1f, 0f, 3f, Pose(-20f, 0.01f, -0.02f, 0.03f), 0.25f, 1.5f, -0.25f, 2.75f)
         repeat(5) { sender.seal(1, state.bytes()) }
         val packet = sender.seal(UdpCipher.CONTROL, state.bytes())
-        assertEquals("534301bf991575000000059d9d67828679bbedcf9d4a3a84c957f9bf5f67159e22b81e54d8888dd20dbfe856bd0ed5b7a08c982eff74926a03912f56c0b783de0462da8558c16c77c085", packet.hex())
+        assertEquals("534301bf991575000000059d9d65828679bbedcf9d4a3a84c957f9bf5f67159e22b81e54d8888dd20dbfe856bd0ed5b7a08c982eff74926a03918930283b0bb0c6153c0196f7655d7b90d73ebad453a2783492852d54", packet.hex())
         val mark = "534305bf991575000000096eac89b0237983bf33d1762fcbaab49d5b9e32f88f76a87cb1dea90c6afbbd9109".chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         val m = UdpCipher(keys.udpDown, keys.sessionId).open(mark, mark.size)!!
         assertEquals(UdpCipher.TRACK to 9L, m.kind to m.seq)

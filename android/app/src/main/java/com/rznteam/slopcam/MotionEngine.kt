@@ -30,6 +30,8 @@ class MotionEngine {
     @Volatile var shake = Shake.OFF
     @Volatile var shakeAmount = 0.5f
     @Volatile var gyroOn = false
+    /** The camera also goes where the phone goes, so it must look exactly where the phone looks: no zoom slows it, and hardly anything holds it back. */
+    @Volatile var exact = false
     @Volatile var dolly = false
     @Volatile var followRoll = true
     /** The game's own camera leans, so the picture must not. */
@@ -187,11 +189,11 @@ class MotionEngine {
 
         // Close up, the same movement of the hand covers far more of the picture.
         val closer = 2.0.pow(zoomNow + zoomShift)
-        val scale = 180 / PI / sqrt(max(1.0, closer))
+        val scale = 180 / PI / if (exact) 1.0 else sqrt(max(1.0, closer))
         yaw += yawRate * dt * scale * gyroGain
         pitch += (pitchRate * dt + fix) * scale * nodGain
         // What a zoomed-in stretch, a finger or following something left over goes away again while the phone moves.
-        if (closer < 1.2 && !turnByHeight.moves) pitch += (ideal() - pitch) * (1 - exp(-dt * speed.coerceAtMost(1.0)))
+        if ((exact || closer < 1.2) && !turnByHeight.moves) pitch += (ideal() - pitch) * (1 - exp(-dt * speed.coerceAtMost(1.0)))
     }
 
     /**
@@ -414,7 +416,7 @@ class MotionEngine {
             panPitch += ((pitch - pitchBefore) / dt - panPitch) * k
         }
         yawBefore = yaw; pitchBefore = pitch
-        val calm = 0.55 * stabilizer * stabilizer * (1 + 0.35 * max(0.0, zoomNow + zoomShift))
+        val calm = (if (exact) 0.2 else 0.55) * stabilizer * stabilizer * (1 + 0.35 * max(0.0, zoomNow + zoomShift))
         fun lag(speed: Double) = calm / (1 + speed / 10) // never all at once, or a pan would start late and then leap
         val panSpeed = hypot(panYaw, panPitch); val tau = lag(panSpeed)
 

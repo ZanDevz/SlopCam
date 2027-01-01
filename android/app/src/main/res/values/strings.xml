@@ -3,7 +3,7 @@
     <string name="pair_title">Open SlopCam on your PC and scan its code</string>
     <string name="pair_hint">Phone and PC must be on the same Wi-Fi</string>
     <string name="pair_wrong">That is a different QR code. Scan the one in the SlopCam window on your PC.</string>
-    <string name="pair_permission">The camera is only used to read the code on your PC screen. Nothing is stored or sent.</string>
+    <string name="pair_permission">The camera reads the code on your PC screen, and with AR Walk it sees where your phone is in the room. Its pictures never leave your phone.</string>
     <string name="pair_allow">Allow camera</string>
     <string name="msg_connecting">Connecting to %1$s…</string>
     <string name="msg_unreachable">Cannot reach %1$s. Check that SlopCam is open there and both are on the same Wi-Fi.</string>
@@ -59,4 +59,9 @@
     <string name="tilt_hint">With Gyro on, the camera leans as far as the phone</string>
     <string name="stabilizer_hint">Takes the trembling out of your hand</string>
     <string name="set_speed_hint">This game\'s freecam cannot fly faster than usual.</string>
+    <string name="note_walk_on">Walk around: the game\'s camera goes where your phone goes.</string>
+    <string name="note_walk_lost">AR Walk cannot make out the room. Point the phone\'s back camera at something bright with a pattern, not at a plain wall, and keep it uncovered.</string>
+    <string name="note_walk_failed">AR Walk could not start. It needs the camera permission, and no other app may be using the camera.</string>
+    <string name="note_no_walk">Device Not Supported: this phone has no ARCore, so it cannot tell where it is in the room. The joystick and the gyro still work.</string>
+    <string name="walk_hint">Walk with the phone and the camera walks along, turning exactly as far as the phone. Gyro Speed does not count then.</string>
 </resources>

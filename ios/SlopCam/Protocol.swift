@@ -106,7 +106,7 @@ struct RecordCipher {
 
 struct ControlFlags: OptionSet {
     let rawValue: UInt16
-    static let aim = Self(rawValue: 1), holdRight = Self(rawValue: 16)
+    static let aim = Self(rawValue: 1), walk = Self(rawValue: 2), holdRight = Self(rawValue: 16)
 }
 
 /// Everything the controls say right now. Angles and zoom are running totals, so lost packets cost nothing.
@@ -118,11 +118,12 @@ struct ControlState {
     var zoom: Float = 0
     var pose = Pose() // its angle leans the game's camera where that works; the rest is done to the picture
     var speed: Float = 1 // how fast to fly, as a share of the game's own speed
+    var walkRight: Float = 0, walkUp: Float = 0, walkAhead: Float = 0 // metres walked with the phone, in all; see Steps
 
     var bytes: Data {
         var d = Data([epoch])
         d.append(big: flags.rawValue)
-        for f in [yaw, pitch, pose.angle, moveX, moveY, moveZ, zoom, pose.x, pose.y, pose.room, speed] { d.append(big: f) }
+        for f in [yaw, pitch, pose.angle, moveX, moveY, moveZ, zoom, pose.x, pose.y, pose.room, speed, walkRight, walkUp, walkAhead] { d.append(big: f) }
         return d
     }
 }

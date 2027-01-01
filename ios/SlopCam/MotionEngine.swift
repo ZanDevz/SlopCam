@@ -10,7 +10,10 @@ final class MotionEngine: @unchecked Sendable {
     /// or in the picture. The landings go up whenever yaw and pitch start to count from somewhere else, which must not turn the camera.
     struct Output { var yaw: Float, pitch: Float, zoom: Float, aiming: Bool, pose: Pose, landings: UInt8 = 0, roll: Float = 0 }
     /// A stabilizer of 0 is the bare hand, 1 a heavy tripod. The stick is the joystick that turns the camera.
-    struct Tuning { var gyroGain = 1.3, stabilizer = 0.6, shakeAmount = 0.5, stickGain = 1.0, followRoll = true }
+    struct Tuning { var gyroGain = 1.3, stabilizer = 0.6, shakeAmount = 0.5, stickGain = 1.0, followRoll = true
+        /// The camera also goes where the phone goes, so it must look exactly where the phone looks: no zoom slows it, and hardly anything holds it back.
+        var exact = false
+    }
 
     private let lock = NSLock()
     private var tuning = Tuning()
@@ -128,11 +131,11 @@ final class MotionEngine: @unchecked Sendable {
             }
             nodSeen = nod
             // Close up, the same movement of the hand covers far more of the picture.
-            let closer = pow(2, zoomNow + zoomShift), scale = 180 / .pi / max(1, closer).squareRoot()
+            let closer = pow(2, zoomNow + zoomShift), scale = 180 / .pi / (tuning.exact ? 1 : max(1, closer).squareRoot())
             yaw += yawRate * dt * scale * tuning.gyroGain
             pitch += (pitchRate * dt + fix) * scale * nodGain
             // What a zoomed-in stretch, a finger or following something left over goes away again while the phone moves.
-            if closer < 1.2, !turnByHeight.moves { pitch += (zero + nod * 180 / .pi * nodGain - pitch) * (1 - exp(-dt * min(speed, 1))) }
+            if tuning.exact || closer < 1.2, !turnByHeight.moves { pitch += (zero + nod * 180 / .pi * nodGain - pitch) * (1 - exp(-dt * min(speed, 1))) }
             anchor = zero
         }
     }
@@ -328,7 +331,7 @@ final class MotionEngine: @unchecked Sendable {
                 panPitch += ((pitch - pitchBefore) / dt - panPitch) * k
             }
             yawBefore = yaw; pitchBefore = pitch
-            let calm = 0.55 * tuning.stabilizer * tuning.stabilizer * (1 + 0.35 * closer)
+            let calm = (tuning.exact ? 0.2 : 0.55) * tuning.stabilizer * tuning.stabilizer * (1 + 0.35 * closer)
             func lag(_ speed: Double) -> Double { calm / (1 + speed / 10) }
             let panSpeed = hypot(panYaw, panPitch), tau = lag(panSpeed)
 
