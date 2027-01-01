@@ -10,12 +10,13 @@ using System.Text.Json.Serialization;
 namespace SlopCam.Core;
 
 public enum ServerMessage : byte { VideoFrame = 1, Status = 2, Clip = 4, Chunk = 5 }
-public enum ClientMessage : byte { Settings = 1, Alive = 2, Calibrate = 3, Record = 4, Photo = 5, Fetch = 6, Got = 7, Freecam = 8, UseTcp = 9, Track = 10 }
+public enum ClientMessage : byte { Settings = 1, Alive = 2, Calibrate = 3, Record = 4, Photo = 5, Fetch = 6, Got = 7, Freecam = 8, UseTcp = 9, Track = 10, Device = 11 }
 
 /// <summary>What the phone needs to tell its user. Field names are part of the protocol.</summary>
 public record CamStatus(string Video, bool GameFound, bool Focused, bool InputEnabled, string? Encoder,
     string Calibration, bool Calibrated, string Freecam, string Recording, double ZoomShift, double Shown,
-    string Track, double TrackYaw, double TrackPitch);
+    string Track, double TrackYaw, double TrackPitch,
+    string ScanStep, string ScanKey, double ScanPart, string Toggle, bool Tilts, bool Slows, bool Faster);
 
 /// <summary>A recording or photo, as the phone hears about it.</summary>
 public record ClipNews(uint Id, string Stage, bool Photo, long Size, double Seconds);
@@ -24,7 +25,7 @@ public record ClipNews(uint Id, string Stage, bool Photo, long Size, double Seco
 public sealed class CamServer : IAsyncDisposable
 {
     public const int DefaultPort = 47800;
-    public const byte Version = 3;
+    public const byte Version = 4;
     static readonly byte[] Hello = [.. "SLOP"u8, Version];
     static readonly TimeSpan ControlTimeout = TimeSpan.FromMilliseconds(300), PhoneTimeout = TimeSpan.FromSeconds(8);
     /// <summary>A recording outlives a lost connection by this much, so that a hiccup does not end it.</summary>
@@ -67,14 +68,22 @@ public sealed class CamServer : IAsyncDisposable
     public bool KeepCopies { get; set; } = true;
     public int Port { get; }
     public string? PhoneAddress => _session?.Address;
+    /// <summary>The phones that may connect.</summary>
+    public DeviceBook Devices { get; }
+    /// <summary>Which of them is connected.</summary>
+    public string? PhoneId => _session?.Device;
+    /// <summary>The code was used, so here is the next one: each lets in one phone. Null keeps the code, for tests.</summary>
+    public Action<byte[]>? CodeUsed { get; set; }
     /// <summary>How many control packets were accepted; for diagnostics.</summary>
     public long ControlPackets { get; private set; }
     public LinkReport LastReport { get; private set; }
     public event Action? Changed;
 
     /// <param name="clipFolder">Where recordings are written.</param>
-    public CamServer(byte[] pairingKey, GameWindow game, int port = DefaultPort, string? clipFolder = null)
+    public CamServer(byte[] pairingKey, GameWindow game, int port = DefaultPort, string? clipFolder = null, DeviceBook? devices = null)
     {
+        Devices = devices ?? new();
+        Devices.Changed += () => Changed?.Invoke();
         _pairingKey = pairingKey;
         _game = game;
         _sink = new WindowsInputSink(game);
@@ -92,7 +101,11 @@ public sealed class CamServer : IAsyncDisposable
         Freecam.Changed += () =>
         {
             if (Freecam.State != FreecamState.On) Follower?.Stop();
-            lock (_inputGate) { if (Freecam.State == FreecamState.On) _mapper.FreshFreecam(); else ReleaseLocked(); }
+            lock (_inputGate)
+            {
+                if (Freecam.State == FreecamState.On) { _mapper.Traits = Freecam.Traits; _mapper.FreshFreecam(); } else ReleaseLocked();
+            }
+            if (Freecam.State == FreecamState.On) Video!.Room = Freecam.Traits.Tilts ? VideoPipeline.RoomToShake : VideoPipeline.RoomToLean;
             Changed?.Invoke();
         };
         Video = new VideoPipeline(game);
@@ -139,8 +152,15 @@ public sealed class CamServer : IAsyncDisposable
         set { _inputEnabled = value; if (!value) Release(); Changed?.Invoke(); }
     }
 
-    /// <summary>Swaps the pairing key and disconnects the phone that used the old one.</summary>
-    public void ResetPairing(byte[] key) { _pairingKey = key; _session?.Close(); }
+    /// <summary>Swaps the code that lets in a new phone. The ones that are paired already have their own keys.</summary>
+    public void ResetPairing(byte[] key) => _pairingKey = key;
+
+    /// <summary>Forgets a phone. It is cut off at once and cannot come back without a new code.</summary>
+    public void Remove(string id)
+    {
+        Devices.Remove(id);
+        if (_session is { } s && s.Device == id) s.Close();
+    }
 
     public void Start()
     {
@@ -192,8 +212,8 @@ public sealed class CamServer : IAsyncDisposable
         using var _ = client;
         client.NoDelay = true;
         client.SendBufferSize = 64 * 1024;
-        SessionKeys? keys = null;
-        try { keys = await HandshakeAsync(client.GetStream()); }
+        (SessionKeys Keys, string Id, bool New)? known = null;
+        try { known = await HandshakeAsync(client.GetStream()); }
         catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException) { return; } // the Wi-Fi dropped; no reason to be suspicious
         catch (Exception e) when (e is OperationCanceledException or CryptographicException) { }
         finally
@@ -201,22 +221,34 @@ public sealed class CamServer : IAsyncDisposable
             Interlocked.Decrement(ref _handshakes);
             if (_busy.AddOrUpdate(from, 0, (_, n) => n - 1) <= 0) _busy.TryRemove(new(from, 0));
         }
-        if (keys is null)
+        if (known is not { } who)
         {
             if (_strangers.Count > 1000) _strangers.Clear();
             _strangers.AddOrUpdate(from, (1, Environment.TickCount64 + 60_000), (_, o) => (Environment.TickCount64 > o.Until ? 1 : o.Failures + 1, Environment.TickCount64 + 60_000));
             return;
         }
         _strangers.TryRemove(from, out var _);
-        using var session = new Session(client, keys, (packet, to) => { try { _udp.SendTo(packet, to); } catch (Exception e) when (e is SocketException or ObjectDisposedException) { } });
+        using var session = new Session(client, who.Keys, who.Id, (packet, to) => { try { _udp.SendTo(packet, to); } catch (Exception e) when (e is SocketException or ObjectDisposedException) { } });
         try
         {
+            if (who.New)
+            {
+                // Only once it says something: an answer that somebody recorded earlier opens nothing.
+                using var limit = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+                limit.CancelAfter(5000);
+                if (await session.ReadAsync(limit.Token) is not { } first) return;
+                lock (Devices) { Devices.Put(new(who.Id, who.Keys.DeviceKey, "Phone", "", session.Address, DateTime.UtcNow, DateTime.UtcNow)); }
+                Introduce(session, first);
+                if (CodeUsed is { } used) { _pairingKey = RandomNumberGenerator.GetBytes(16); used(_pairingKey); }
+            }
+            else if (!Update(who.Id, d => d with { Address = session.Address, Seen = DateTime.UtcNow })) return; // removed this very moment
             var previous = Interlocked.Exchange(ref _session, session);
             previous?.Close();
             lock (_governor) { _governor.Reset(); Video.Mbps = _governor.Mbps; }
             if (previous is null) StartVideo(); else Video.Refresh();
             foreach (var clip in Clips.Waiting) session.Send(ServerMessage.Clip, News(clip));
             if (Clips.Current is { } now) session.Send(ServerMessage.Clip, News(now));
+            if (Devices.Find(who.Id) is null) session.Close();
             Changed?.Invoke();
             try { await await Task.WhenAny(session.WriteLoop(_stop.Token), ReadLoop(session)); }
             finally
@@ -229,7 +261,7 @@ public sealed class CamServer : IAsyncDisposable
         catch (Exception e) when (e is IOException or SocketException or OperationCanceledException or CryptographicException or ObjectDisposedException) { }
     }
 
-    async Task<SessionKeys?> HandshakeAsync(NetworkStream s)
+    async Task<(SessionKeys Keys, string Id, bool New)?> HandshakeAsync(NetworkStream s)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         limit.CancelAfter(5000);
@@ -237,17 +269,42 @@ public sealed class CamServer : IAsyncDisposable
         var serverNonce = RandomNumberGenerator.GetBytes(SessionKeys.NonceSize);
         var serverPublic = own.Public;
         await s.WriteAsync((byte[])[.. Hello, .. serverNonce, .. serverPublic], limit.Token);
-        var answer = new byte[SessionKeys.NonceSize + SessionKeys.PublicKeySize + 32];
+        var answer = new byte[DeviceBook.IdSize + SessionKeys.NonceSize + SessionKeys.PublicKeySize + 32];
         await s.ReadExactlyAsync(answer, limit.Token);
-        byte[] clientNonce = answer[..SessionKeys.NonceSize], clientPublic = answer[SessionKeys.NonceSize..^32];
-        var keys = new SessionKeys(_pairingKey, serverNonce, clientNonce, serverPublic, clientPublic, own.Agree(clientPublic));
+        byte[] id = answer[..DeviceBook.IdSize], clientNonce = answer[DeviceBook.IdSize..][..SessionKeys.NonceSize], clientPublic = answer[(DeviceBook.IdSize + SessionKeys.NonceSize)..^32];
+        bool isNew = id.All(b => b == 0);
+        // A phone that is not known is treated like a wrong answer, so nobody can find out which ones are.
+        var key = isNew ? _pairingKey : Devices.Find(Convert.ToHexString(id))?.Key ?? RandomNumberGenerator.GetBytes(16);
+        var keys = new SessionKeys(id, key, serverNonce, clientNonce, serverPublic, clientPublic, own.Agree(clientPublic));
         if (!CryptographicOperations.FixedTimeEquals(keys.ClientProof, answer.AsSpan(^32)))
         {
             await s.WriteAsync(new byte[33], limit.Token); // 0 = refused
             return null;
         }
         await s.WriteAsync((byte[])[1, .. keys.ServerProof], limit.Token);
-        return keys;
+        return (keys, Convert.ToHexString(isNew ? keys.DeviceId : id), isNew);
+    }
+
+    bool Update(string id, Func<Device, Device> change)
+    {
+        lock (Devices)
+        {
+            if (Devices.Find(id) is not { } d) return false;
+            Devices.Put(change(d));
+            return true;
+        }
+    }
+
+    /// <summary>What the phone says about itself, if this message is that.</summary>
+    void Introduce(Session session, byte[] message)
+    {
+        if ((ClientMessage)message[0] != ClientMessage.Device || message.Length > 1000) return;
+        try
+        {
+            if (JsonSerializer.Deserialize<DeviceInfo>(message.AsSpan(1), Json) is { } i)
+                Update(session.Device, d => d with { Name = DeviceBook.Clean(i.Name, "Phone"), System = DeviceBook.Clean(i.System, "") });
+        }
+        catch (JsonException) { }
     }
 
     // Capture only runs while a phone is watching.
@@ -279,6 +336,7 @@ public sealed class CamServer : IAsyncDisposable
             switch ((ClientMessage)m[0])
             {
                 case ClientMessage.Alive: break;
+                case ClientMessage.Device: Introduce(session, m); break;
                 case ClientMessage.Settings:
                     try
                     {
@@ -296,7 +354,7 @@ public sealed class CamServer : IAsyncDisposable
                 case ClientMessage.Record when body.Length == 1:
                     _ = body.Span[0] == 1 ? Clips.StartAsync() : Clips.StopAsync();
                     break;
-                case ClientMessage.Photo: _ = Clips.PhotoAsync(_game); break;
+                case ClientMessage.Photo when body.Length == 1 && body.Span[0] < Look.All.Length: _ = Clips.PhotoAsync(_game, Look.All[body.Span[0]]); break;
                 case ClientMessage.Fetch when body.Length == 12:
                     if (Clips.Find(BinaryPrimitives.ReadUInt32BigEndian(body.Span)) is { Stage: ClipStage.Ready } clip)
                         await session.FetchAsync(clip, BinaryPrimitives.ReadInt64BigEndian(body.Span[4..]), _stop.Token);
@@ -306,9 +364,13 @@ public sealed class CamServer : IAsyncDisposable
                     Changed?.Invoke();
                     break;
                 case ClientMessage.Freecam when body.Length == 1 && _inputEnabled && _calibration != "running":
-                    if (body.Span[0] == 1) _ = Freecam.EnterAsync(_stop.Token);
-                    else if (body.Span[0] == 2) Freecam.Trust();
-                    else _ = Freecam.LeaveAsync(_stop.Token);
+                    _ = (FreecamWish)body.Span[0] switch
+                    {
+                        FreecamWish.Enter => Freecam.EnterAsync(_stop.Token),
+                        FreecamWish.Check => Freecam.CheckAsync(_stop.Token),
+                        FreecamWish.Trust => Task.Run(Freecam.Trust),
+                        _ => Freecam.LeaveAsync(_stop.Token),
+                    };
                     break;
                 case ClientMessage.Track when body.Length == 1:
                     if (body.Span[0] == 1 && Free) Follower.Prepare(); else Follower.Stop();
@@ -377,7 +439,7 @@ public sealed class CamServer : IAsyncDisposable
             }
             else if (kind == UdpKind.Control && ControlState.TryRead(content, out var state))
             {
-                Clips.Hold(state.Pose);
+                Clips.Hold(state.Pose(Freecam.Traits.Tilts));
                 lock (_inputGate)
                 {
                     ControlPackets++;
@@ -464,7 +526,8 @@ public sealed class CamServer : IAsyncDisposable
         _ => "waiting",
     }, _game.Exists, _game.Focused, _inputEnabled, Video.Encoder, _calibration, _tuning != null,
         Freecam.State.ToString().ToLowerInvariant(), Clips.Current?.Stage.ToString().ToLowerInvariant() ?? "off", ShiftNow(), Math.Round(Video.Shown, 4),
-        Follower.State.ToString().ToLowerInvariant(), LooksNow().Yaw, LooksNow().Pitch);
+        Follower.State.ToString().ToLowerInvariant(), LooksNow().Yaw, LooksNow().Pitch,
+        Freecam.Scan.Step, Freecam.Scan.Key, Freecam.Scan.Part, Freecam.Traits.Toggle is { } k ? $"Shift+{k}" : "", Freecam.Traits.Tilts, Freecam.Traits.SlowBy < 1, Freecam.Traits.Faster);
 
     /// <summary>Where the camera was left when it stopped following something, for the phone to go on from.</summary>
     (double Yaw, double Pitch) LooksNow() { lock (_inputGate) return (Math.Round(_mapper.Looks.Yaw, 2), Math.Round(_mapper.Looks.Pitch, 2)); }

@@ -23,12 +23,14 @@ sealed class Session : IDisposable
     volatile IPEndPoint? _phone; // where its UDP packets come from
 
     public string Address { get; }
+    /// <summary>Which phone it is; see <see cref="DeviceBook"/>.</summary>
+    public string Device { get; }
     /// <summary>The phone gets no UDP through, so the video goes over TCP as well.</summary>
     public bool OverTcp { get; set; }
 
-    public Session(TcpClient client, SessionKeys keys, Action<byte[], IPEndPoint> sendUdp)
+    public Session(TcpClient client, SessionKeys keys, string device, Action<byte[], IPEndPoint> sendUdp)
     {
-        _client = client;
+        (_client, Device) = (client, device);
         _net = client.GetStream();
         (_out, _in) = (new(keys.ServerToClient), new(keys.ClientToServer));
         (_up, _down) = (new(keys.UdpUp, keys.SessionId), new(keys.UdpDown, keys.SessionId));

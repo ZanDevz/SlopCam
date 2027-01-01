@@ -15,7 +15,7 @@ public sealed class ObjectFollower(VideoPipeline video) : IAsyncDisposable
     const int ShortSide = 256, Fps = 60;
     const double CaptureDelay = 0.03;  // from the game's picture to our copy of it
     const double PhoneDelay = 0.10;    // from our copy to the finger that taps on it
-    const double PatienceSeconds = 6;  // how long to look for something that went out of sight
+    const double PatienceSeconds = 10;  // how long to look for something that went out of sight
     static readonly TimeSpan PickWithin = TimeSpan.FromSeconds(40);
 
     /// <summary>Takes over the camera; false if it is not free.</summary>

@@ -8,32 +8,34 @@ public class ProtocolTests
 {
     static readonly byte[] Pairing = Convert.FromHexString("000102030405060708090a0b0c0d0e0f");
     static byte[] Many(byte b, int n) => Enumerable.Repeat(b, n).ToArray();
-    static SessionKeys Keys() => new(Pairing, Many(0x11, 16), Many(0x22, 16), Many(0x33, 65), Many(0x44, 65), Many(0x55, 32));
+    static SessionKeys Keys() => new(Many(0x66, 16), Pairing, Many(0x11, 16), Many(0x22, 16), Many(0x33, 65), Many(0x44, 65), Many(0x55, 32));
 
     // The expected values come from a separate Node.js implementation; the Android tests check the same ones.
     [Fact]
     public void Matches_the_reference_vectors()
     {
         var keys = Keys();
-        Assert.Equal("6bfbf97fa5a06a09ad5419a8fa91cae00e4b65dce4a98aaf212147f5d067fc00", Convert.ToHexStringLower(keys.ClientProof));
-        Assert.Equal("1029a99ddad52efc4d0ae1e1d201c8e723fbe8d89f7c25455a9c94cec035b435", Convert.ToHexStringLower(keys.ServerProof));
+        Assert.Equal("0a2805ed30cebd8e68adcfca09c06c3aa181b7bc31d2a8b7a39c70d43240fd3d", Convert.ToHexStringLower(keys.ClientProof));
+        Assert.Equal("4a357a930ca67711455db25c4e1ac00bbf402161246a4989982280790aef91a9", Convert.ToHexStringLower(keys.ServerProof));
+        Assert.Equal("2a73ae3953b82327ee96bca8997b9a51", Convert.ToHexStringLower(keys.DeviceId));
+        Assert.Equal("51c8bd4676c51b067fabbc00796579ba", Convert.ToHexStringLower(keys.DeviceKey));
         using var udp = new UdpCipher(keys.UdpUp, keys.SessionId);
-        Assert.True(udp.TryOpen(Convert.FromHexString("534301068c541200000005ed4c4cc5a4a0c83d3039fca70e0c5da91ab74a1f6f52125ff01e0d4b2181b64214de6e733f1810d473734966d1231aa7d2b49cfe6d36ca030e9744"), out var kind, out uint seq, out var content));
+        Assert.True(udp.TryOpen(Convert.FromHexString("534301bf991575000000059d9d67828679bbedcf9d4a3a84c957f9bf5f67159e22b81e54d8888dd20dbfe856bd0ed5b7a08c982eff74926a03912f56c0b783de0462da8558c16c77c085"), out var kind, out uint seq, out var content));
         Assert.Equal((UdpKind.Control, 5u), (kind, seq));
         Assert.True(ControlState.TryRead(content, out var s));
-        Assert.Equal(new ControlState(3, ControlFlags.Aim | ControlFlags.HoldRight, 12.5f, -7.25f, -20, 0.5f, -1, 0, 3, 0.01f, -0.02f, 0.03f), s);
+        Assert.Equal(new ControlState(3, ControlFlags.Aim | ControlFlags.HoldRight, 12.5f, -7.25f, -20, 0.5f, -1, 0, 3, 0.01f, -0.02f, 0.03f, 0.25f), s);
         Assert.Equal(content, s.Bytes());
-        Assert.True(udp.TryOpen(Convert.FromHexString("534302068c541200000006fe32f5ef82db67a6bd8786b270076061411d39e1ed31fcd0aca4579acbb8b2b83db80fbe"), out kind, out seq, out content));
+        Assert.True(udp.TryOpen(Convert.FromHexString("534302bf99157500000006dc80a67729ee020729b4d170964e09605188a85fc96c050917bc039a5b4129d95d0e0a27"), out kind, out seq, out content));
         Assert.True(LinkReport.TryRead(content, out var r));
         Assert.Equal((12345678u, (ushort)200, (ushort)5, (ushort)17, true), (r.Clock, r.Received, r.Lost, r.QueueMs, r.NeedKey));
         Assert.Equal([7u, 9u], r.Missing);
         using var down = new UdpCipher(keys.UdpDown, keys.SessionId);
-        Assert.True(down.TryOpen(Convert.FromHexString("534305068c54120000000981951aeea3b88c9f52604815891de86485a2cc04ed7b053f5a96ea0a49176c1bf1"), out kind, out seq, out content));
+        Assert.True(down.TryOpen(Convert.FromHexString("534305bf991575000000096eac89b0237983bf33d1762fcbaab49d5b9e32f88f76a87cb1dea90c6afbbd9109"), out kind, out seq, out content));
         Assert.Equal((UdpKind.Track, 9u), (kind, seq));
         Assert.Equal(content, ObjectFollower.Mark(false, new Spot(25, 125, 10, 40), 100, 200));
         using var records = new RecordCipher(keys.ClientToServer);
         records.Seal(2);
-        Assert.Equal("00000013d410a01e9a740de1fe9c848720934845b66c73", Convert.ToHexStringLower(records.Seal(2, new byte[] { 0xAA, 0xBB })));
+        Assert.Equal("000000132f556011e617cd79301a99b0af0baec2b387fc", Convert.ToHexStringLower(records.Seal(2, new byte[] { 0xAA, 0xBB })));
     }
 
     [Fact]
@@ -105,7 +107,7 @@ public class MapperTests
     readonly Sink _sink = new();
     readonly InputMapper _map;
     static readonly ControlState Aim = new() { Epoch = 1, Flags = ControlFlags.Aim | ControlFlags.HoldRight };
-    public MapperTests() => _map = new InputMapper(_sink);
+    public MapperTests() => _map = new InputMapper(_sink) { Traits = new(TiltRate: 90) }; // keeps its view as wide as it is asked to
 
     [Fact]
     public void Small_turns_add_up_without_rounding_loss()
@@ -222,7 +224,7 @@ public class MapperTests
         double Worst(bool lead)
         {
             var sink = new Sink();
-            var map = new InputMapper(sink) { Tuning = new(LagSeconds: lead ? 2 / (2 * Math.PI) : 0) };
+            var map = new InputMapper(sink) { Traits = new(TiltRate: 90), Tuning = new(LagSeconds: lead ? 2 / (2 * Math.PI) : 0) };
             map.Apply(Aim);
             var mouse = new double[frames];
             for (int i = 0; i < frames; i++)
@@ -565,7 +567,7 @@ public class PictureTests
         var live = VideoPipeline.Picture.Of((1920, 1080), Shape.Vertical, 1080, false, 1.35, true);
         Assert.InRange((double)live.Width / live.ShownWidth, 1.33, 1.37);
         Assert.Equal(live.Height, live.ShownHeight);
-        Assert.InRange(live.Width * live.Height, 608 * 1080 * 0.95, 608 * 1080 * 1.02); // no more to send than before
+        Assert.InRange(live.Width * live.Height, 608 * 1080 * 1.27, 608 * 1080 * 1.35); // a third more to send
         Assert.InRange((1920 - 2.0 * live.CropX) / 1080 * live.Height / live.Width, 0.99, 1.01);
         var clip = VideoPipeline.Picture.Of((1920, 1080), Shape.Vertical, 1080, true, 1.6);
         Assert.Equal((1080, 1920, 1920), (clip.ShownWidth, clip.ShownHeight, clip.Height));

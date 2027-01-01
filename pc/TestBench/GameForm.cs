@@ -44,7 +44,7 @@ public sealed class GameForm : Form
     public Keys Toggle = Keys.P;
     public bool HidesPointer = true, Tilts = true, DoubleTapLevels = true, ShiftSlows = true, ArrowsSpeedUp = true;
     /// <summary>A letter that opens a menu, which covers everything and takes the mouse.</summary>
-    public Keys Menu = Keys.None;
+    public Keys MenuKey = Keys.None;
     bool _menu;
     double _flies = 1; // how much faster the arrow keys made it
     public double Flies => _flies;
@@ -154,7 +154,7 @@ public sealed class GameForm : Form
             if (FreecamOn) (_pitch, _pitchGoal, _pitchSpeed) = (StartsAt, StartsAt, 0);
             _rollGoal = Roll = _rollSpeed = 0; _flies = 1;
         }
-        else if (e.KeyCode == Menu && Menu != Keys.None) _menu = !_menu;
+        else if (e.KeyCode == MenuKey && MenuKey != Keys.None) _menu = !_menu;
         else if (!Tilts || !FreecamOn) { }
         else if (e.KeyCode == Keys.X && !DoubleTapLevels) (_rollGoal, Roll, _rollSpeed) = (0, 0, 0);
         else if (e.KeyCode is Keys.Z or Keys.C && Clock is var now && now != _lastRollPress && !_rollKeys.Contains(e.KeyCode))

@@ -74,7 +74,7 @@ static class DryScan
                 await Nudge("player", [Nudged.Player], f => f.ThirdPerson = true, fps, fps == 60 ? report + ".png" : null);
                 await Nudge("player among trees", [Nudged.Player], f => (f.ThirdPerson, f.Trees) = (true, true), fps);
                 await Nudge("first person", [Nudged.Unsure, Nudged.Player], f => { }, fps);
-                await Nudge("a menu", [Nudged.Nothing], f => { f.Menu = Keys.M; f.Press(Keys.M, true); f.Press(Keys.M, false); }, fps);
+                await Nudge("a menu", [Nudged.Nothing], f => { f.MenuKey = Keys.M; f.Press(Keys.M, true); f.Press(Keys.M, false); }, fps);
             }
             foreach (double fps in new[] { 30.0, 60, 144 })
             {

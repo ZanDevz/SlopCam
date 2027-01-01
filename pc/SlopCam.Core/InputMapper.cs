@@ -53,6 +53,20 @@ public sealed class InputMapper(IInputSink sink)
     const double UsualTilt = -10; // the phone counts from how a freecam usually looks at first; see MotionEngine
     /// <summary>Whether it is known where the game's camera looks. Until then it is on its way to the ground and back.</summary>
     public bool KnowsPitch => _pitch.Known;
+    /// <summary>What this game's freecam can do besides turning and flying.</summary>
+    public GameTraits Traits
+    {
+        get => _traits;
+        set { _roll.Release(); _traits = value; }
+    }
+    GameTraits _traits = new();
+    RollKeeper _roll = new(sink.Key);
+    /// <summary>How far the game's own camera leans, clockwise, in degrees. 0 where only the picture can lean.</summary>
+    public double Leans => _traits.Tilts ? _roll.Angle : 0;
+    /// <summary>Doublings that the freecam shows more than it was asked for, because the picture is enlarged to have room for leaning.</summary>
+    double Widen => _traits.Tilts ? 0 : Math.Log2(Tilt.Steady);
+    double _flies = 1; // what the arrow keys have made of the freecam's speed
+
     double _zoomShift; // doublings that somebody added with the PC's own mouse wheel
     double _zoomed; // how far the wheel has taken the freecam, as Tuning.Effort
 
@@ -61,7 +75,18 @@ public sealed class InputMapper(IInputSink sink)
 
     /// <summary>How much closer the camera is than the phone asked for, in doublings. The phone shows it.</summary>
     public double ZoomShift => _zoomShift;
-    double Zoom(in ControlState s) => s.Zoom + _zoomShift;
+    static readonly double Widest = Tuning.ZoomOf(Tuning.Effort(120));
+
+    /// <summary>
+    /// What the freecam is set to. .5x is the widest it can go, always: running into that stop wipes out whatever the count of
+    /// wheel steps got wrong on the way, which no game tells.
+    /// </summary>
+    double Zoom(in ControlState s)
+    {
+        double z = s.Zoom + _zoomShift;
+        return z >= 0 ? z - Widen : -Widen - Math.Max(z, -1) * (Widest + Widen);
+    }
+    double _travelled; // wheel effort since it last ran into that stop
 
     /// <summary>Somebody turned the wheel of the PC's own mouse. The game zoomed by itself, so only take note of it.</summary>
     public void WheelTurned(int units)
@@ -101,7 +126,13 @@ public sealed class InputMapper(IInputSink sink)
 
         double perUnit = Tuning.FovPerNotch / 120 / Tuning.EffortAt(Fps);
         int wheel = (int)Math.Clamp(Math.Round((Tuning.Effort(Tuning.FovAt(Zoom(next))) - _zoomed) / perUnit), -MaxWheelPerPacket, MaxWheelPerPacket);
-        if (wheel != 0) { sink.Wheel(wheel); _zoomed += wheel * perUnit; }
+        if (wheel != 0) { _zoomed += wheel * perUnit; _travelled += Math.Abs(wheel * perUnit); }
+        if (next.Zoom + _zoomShift < -0.99 && _travelled > 1 && Math.Abs(Tuning.Effort(120) - _zoomed) < 2 * perUnit + 0.5)
+        {
+            wheel -= (int)((3 + 0.25 * Math.Min(_travelled, 200)) / perUnit);
+            _travelled = 0;
+        }
+        if (wheel != 0) sink.Wheel(wheel);
     }
 
     double CountsPerDegree => Tuning.CountsPerDegree * Tuning.EffortAt(Fps) * Tuning.Slowdown(Fov);
@@ -133,7 +164,12 @@ public sealed class InputMapper(IInputSink sink)
     }
 
     /// <summary>What is followed was seen in this direction; see <see cref="FollowControl.Seen"/>.</summary>
-    public void Seen(double x, double y, double age) => _follow?.Seen(x, y, age, _follow.Pitch + UsualTilt);
+    public void Seen(double x, double y, double age)
+    {
+        // The camera leans, so its right is not the world's right.
+        double a = Leans * Math.PI / 180;
+        _follow?.Seen(x * Math.Cos(a) - y * Math.Sin(a), x * Math.Sin(a) + y * Math.Cos(a), age, _follow.Pitch + UsualTilt);
+    }
 
     public void Unfollow()
     {
@@ -161,6 +197,7 @@ public sealed class InputMapper(IInputSink sink)
         if (dx != 0 || dy != 0) sink.MoveMouse(dx, dy);
         _pitch.Moved(-dy / counts / PitchRatio, dt, Tuning.LagSeconds);
         _follow?.Moved(dx / counts, -dy / counts / PitchRatio, dt);
+        if (_traits.Tilts) _roll.Step(_now.Roll, _traits.TiltRate / Tuning.Slowdown(Fov), _traits.Level, Tuning.LagSeconds, Fps, dt);
         // Letting go any earlier would cut off the last bit of the movement.
         if (_rightDown && !WantsRight(_now) && !_pitch.Swinging && _turn.Settled && _tilt.Settled) SetRight(false);
     }
@@ -168,15 +205,33 @@ public sealed class InputMapper(IInputSink sink)
     public void Tick()
     {
         if (!_hasBaseline) return;
-        Axis(_x.Step(_now.MoveX), Key.D, Key.A);
-        Axis(_y.Step(_now.MoveY), Key.W, Key.S);
-        Axis(_z.Step(_now.MoveZ), Key.E, Key.Q);
+        double speed = _now.Speed > 0 ? Math.Clamp(_now.Speed, 0.03, 4) : 1, share = speed;
+        bool moving = Math.Abs(_now.MoveX) + Math.Abs(_now.MoveY) + Math.Abs(_now.MoveZ) > 0.06;
+        if (_traits.Faster)
+        {
+            double wanted = Math.Max(1, speed), left = wanted - _flies, step = ArrowGain * TickInterval.TotalSeconds;
+            int way = Math.Abs(left) < step * 0.6 ? 0 : Math.Sign(left);
+            _flies = Math.Clamp(_flies + way * step, 0.01, 4);
+            Axis(way, Key.Up, Key.Down);
+            share = speed / _flies;
+        }
+        // Where the freecam's own slow key does it, flying stays smooth. Not if that key would turn the tilting keys into the one that ends the freecam.
+        bool slow = moving && _traits.SlowBy < 0.9 && share <= _traits.SlowBy * 1.1 && !(_traits.Tilts && _traits.Toggle is Key.Z or Key.C or Key.X);
+        Set(Key.Shift, slow);
+        if (slow) share /= _traits.SlowBy;
+        Axis(_x.Step(_now.MoveX, share), Key.D, Key.A);
+        Axis(_y.Step(_now.MoveY, share), Key.W, Key.S);
+        Axis(_z.Step(_now.MoveZ, share), Key.E, Key.Q);
     }
+
+    /// <summary>How much faster the freecam gets for each second that an arrow key is held.</summary>
+    const double ArrowGain = 0.75;
 
     /// <summary>Lets go of everything and forgets the reference pose, so resuming never makes the camera jump.</summary>
     public void ReleaseAll()
     {
         Unfollow();
+        _roll.Release();
         foreach (var k in _down.ToArray()) Set(k, false);
         SetRight(false);
         (_turn, _tilt) = (new(), new());
@@ -185,7 +240,7 @@ public sealed class InputMapper(IInputSink sink)
     }
 
     /// <summary>The freecam was just switched on, at the normal field of view.</summary>
-    public void FreshFreecam() { ReleaseAll(); _zoomed = _zoomShift = 0; ForgetPitch(); }
+    public void FreshFreecam() { ReleaseAll(); (_roll, _zoomed, _zoomShift, _travelled, _flies) = (new(sink.Key), 0, 0, 10, 1); ForgetPitch(); }
     /// <summary>Look at the ground once more before the phone goes on, because nobody knows any longer where the camera looks.</summary>
     public void ForgetPitch() => _pitch.Forget();
 
@@ -218,10 +273,12 @@ public sealed class InputMapper(IInputSink sink)
     {
         double _error;
 
-        public int Step(float value)
+        /// <param name="share">How much of the full speed a full push gives.</param>
+        public int Step(float value, double share)
         {
             double v = Math.Clamp(value, -1f, 1f);
             if (Math.Abs(v) < 0.06) { _error = 0; return 0; }
+            v = Math.Clamp(v * share, -1, 1);
             if (Math.Abs(v) > 0.94) { _error = 0; return Math.Sign(v); }
             _error += v;
             if (Math.Abs(_error) < 0.5) return 0;

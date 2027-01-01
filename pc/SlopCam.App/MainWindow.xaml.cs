@@ -25,8 +25,11 @@ public partial class MainWindow : Window
     static string T(string english, string indonesian) => Indonesian ? indonesian : english;
 
     readonly CamServer _server;
+    internal CamServer Server => _server;
+    internal byte[] Code => _key;
     byte[] _key;
     PcWheel? _wheel;
+    bool _addPhone; // show the code although a phone is connected
 
     public MainWindow()
     {
@@ -38,26 +41,30 @@ public partial class MainWindow : Window
 
         _key = PairingKey.Load();
         var game = new GameWindow(names);
-        try { _server = new CamServer(_key, game); }
-        catch (SocketException) { _server = new CamServer(_key, game, 0); } // the usual port is taken; the QR carries the new one
+        var devices = SavedDevices.Load();
+        devices.Changed += () => SavedDevices.Save(devices);
+        try { _server = new CamServer(_key, game, devices: devices); }
+        catch (SocketException) { _server = new CamServer(_key, game, 0, devices: devices); } // the usual port is taken; the QR carries the new one
+        _server.CodeUsed = key => { PairingKey.Keep(key); Dispatcher.BeginInvoke(() => { _key = key; _addPhone = false; ShowQr(); ShowState(); }); };
+        _server.Freecam.Usual = SavedLetter.Load();
         _server.Tuning = SavedTuning.Load();
         _server.Calibrated += SavedTuning.Save;
         _server.KeepCopies = SavedKeep.Load();
         _server.Changed += () => Dispatcher.BeginInvoke(ShowState);
+        _server.Freecam.Changed += () => SavedLetter.Save(_server.Freecam.Usual);
         _server.Start();
 
         Tagline.Text = T("Your phone is the camera. Your PC is the set.", "HP-mu jadi kamera, PC-mu jadi lokasi syuting.");
         Maker.Text = $"Rzn Team · {typeof(MainWindow).Assembly.GetName().Version!.ToString(2)}";
-        NewCode.Content = T("Make a new code", "Buat kode baru");
-        NewCode.ToolTip = T("Disconnects every phone that used the old code", "Memutus semua HP yang memakai kode lama");
-        LinkedTitle.Text = T("Phone connected", "HP terhubung");
+        DevicesTitle.Text = "Devices";
+        NoDevices.Text = T("Phones that scan the code show up here. Each code lets in one phone.", "HP yang memindai kode muncul di sini. Satu kode untuk satu HP.");
         SourceLabel.Text = T("Show on the phone", "Tampilkan di HP");
         SourceGame.Content = T("Game only", "Game saja");
         SourceScreen.Content = T("Whole screen", "Seluruh layar");
         InputLabel.Text = T("Phone may move the camera", "HP boleh menggerakkan kamera");
         InputHint.Text = T("Ctrl+F8 switches this off at any time", "Ctrl+F8 mematikannya kapan saja");
-        KeepLabel.Text = T("Keep recordings on this PC too", "Simpan rekaman di PC ini juga");
-        OpenFolderText.Text = T("Open the recordings folder", "Buka folder rekaman");
+        KeepLabel.Text = T("Keep photos on this PC too", "Simpan foto di PC ini juga");
+        OpenFolderText.Text = T("Open the photos folder", "Buka folder foto");
         Keep.IsChecked = _server.KeepCopies;
         AutomationProperties.SetName(Keep, KeepLabel.Text);
         AutomationProperties.SetName(Input, InputLabel.Text);
@@ -95,8 +102,19 @@ public partial class MainWindow : Window
         var s = _server.Status();
         var phone = _server.PhoneAddress;
         _wheel?.Enable(phone != null);
-        Linked.Visibility = phone != null ? Visibility.Visible : Visibility.Collapsed;
-        LinkedAddress.Text = phone ?? "";
+        var all = _server.Devices.All;
+        string? id = _server.PhoneId;
+        var mine = all.FirstOrDefault(d => d.Id == id);
+        Linked.Visibility = phone != null && !_addPhone ? Visibility.Visible : Visibility.Collapsed;
+        LinkedTitle.Text = mine?.Name ?? T("Phone connected", "HP terhubung");
+        LinkedAddress.Text = mine is null ? phone ?? "" : $"{mine.System}\n{phone}".Trim();
+        NewCode.Content = phone is null ? T("Make a new code", "Buat kode baru") : _addPhone ? T("Back", "Kembali") : T("Add another phone", "Tambah HP lain");
+        NewCode.ToolTip = phone is null ? T("The code on the screen stops working. Phones in the list stay paired.", "Kode yang tampil tidak berlaku lagi. HP di daftar tetap terhubung.") : null;
+        var rows = all.Select(d => new DeviceRow(d.Id, d.Name, d.System.Length > 0 ? $"{d.System} · {d.Address}" : d.Address,
+            d.Id == id ? T("Connected", "Terhubung") : T("Last seen ", "Terakhir ") + d.Seen.ToLocalTime().ToString("d MMM, HH:mm"), d.Id == id ? Good : Idle,
+            T("Disconnects this phone. It cannot connect again until it scans a new code.", "Memutus HP ini. HP itu tidak bisa tersambung lagi sebelum memindai kode baru."), $"Remove {d.Name}")).ToArray();
+        if (DeviceList.ItemsSource is not DeviceRow[] shown || !shown.SequenceEqual(rows)) DeviceList.ItemsSource = rows; // or a click would miss its button
+        NoDevices.Visibility = rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         Step(DotPhone, PhoneTitle, PhoneText, phone != null ? Good : Wait,
             phone != null ? T("Phone connected", "HP terhubung") : T("Scan the code with SlopCam on your phone", "Pindai kode dengan SlopCam di HP"),
             phone != null ? T("Video and controls are encrypted on your own network.", "Video dan kontrol terenkripsi di jaringanmu sendiri.")
@@ -112,9 +130,14 @@ public partial class MainWindow : Window
         var (fDot, fTitle, fText) = s.Freecam switch
         {
             "on" => (Good, T("Freecam is on, the phone steers", "Freecam menyala, HP memegang kendali"), _server.Meter.TooFast
-                ? T("For the most exact camera, set Roblox's Maximum Frame Rate to 60 in its settings (Esc).", "Supaya kamera paling pas, atur Maximum Frame Rate Roblox ke 60 di pengaturannya (Esc).") : T("Shift+P leaves the freecam and locks the phone again.", "Shift+P menutup freecam dan mengunci HP lagi.")),
-            "checking" => (Wait, T("Checking the freecam", "Memeriksa freecam"), ""),
-            "missing" => (Bad, T("This game did not open its freecam", "Game ini tidak membuka freecam-nya"), T("Only games that allow it have one. Nothing is sent to the game.", "Hanya game yang mengizinkan yang punya. Tidak ada yang dikirim ke game.")),
+                ? T("For the most exact camera, set Roblox's Maximum Frame Rate to 60 in its settings (Esc).", "Supaya kamera paling pas, atur Maximum Frame Rate Roblox ke 60 di pengaturannya (Esc).") : Features(s)),
+            "checking" => (Wait, T("Scanning the game", "Memindai game"), s.ScanStep switch
+            {
+                "keys" => T($"Trying {s.ScanKey}", $"Mencoba {s.ScanKey}"),
+                "features" => T("Trying out what its freecam can do", "Mencoba apa saja yang bisa dilakukan freecam-nya"),
+                _ => T("Looking whether freecam is on already", "Melihat apakah freecam sudah menyala"),
+            }),
+            "missing" => (Bad, T("No freecam found in this game", "Freecam tidak ditemukan di game ini"), T("Turn it on yourself, then tap \"It's on already\" on the phone. Nothing is sent to the game until then.", "Nyalakan sendiri, lalu ketuk \"Sudah menyala\" di HP. Sebelum itu tidak ada yang dikirim ke game.")),
             _ => (Idle, T("The phone is locked", "HP masih terkunci"), T("Tap \"Turn on freecam\" on the phone. Until then it moves nothing here.", "Ketuk \"Nyalakan freecam\" di HP. Sebelum itu HP tidak menggerakkan apa pun.")),
         };
         Step(DotFreecam, FreecamTitle, FreecamText, fDot, fTitle, fText);
@@ -133,6 +156,13 @@ public partial class MainWindow : Window
             };
         Step(DotVideo, VideoTitle, VideoText, dot, title, text);
         Input.IsChecked = s.InputEnabled;
+    }
+
+    /// <summary>What the scan found out.</summary>
+    static string Features(CamStatus s)
+    {
+        string[] can = [s.Tilts ? "Tilt" : T("Tilt (in the picture)", "Tilt (di gambar)"), .. s.Slows ? ["Slow"] : Array.Empty<string>(), .. s.Faster ? ["Fast"] : Array.Empty<string>()];
+        return string.Join(" · ", can) + (s.Toggle.Length == 0 ? "" : T($". {s.Toggle} leaves it and locks the phone.", $". {s.Toggle} menutupnya dan mengunci HP."));
     }
 
     static string Short(string? s) => s is null ? "" : s.Length > 160 ? s[..160] + "…" : s;
@@ -163,10 +193,18 @@ public partial class MainWindow : Window
 
     void OnNewCode(object sender, RoutedEventArgs e)
     {
+        if (_server.PhoneAddress != null) { _addPhone = !_addPhone; ShowState(); return; }
         _key = PairingKey.Create();
         _server.ResetPairing(_key);
         ShowQr();
     }
+
+    void OnRemove(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: DeviceRow row }) _server.Remove(row.Id);
+    }
+
+    record DeviceRow(string Id, string Name, string Address, string State, Brush Dot, string Hint, string RemoveName);
 
     protected override void OnSourceInitialized(EventArgs e)
     {
@@ -237,10 +275,54 @@ static class SavedKeep
     }
 }
 
-/// <summary>The secret in the QR code, kept so a phone can reconnect without scanning again. Only this Windows user can read it.</summary>
+/// <summary>The phones that may connect, and their keys. Only this Windows user can read it.</summary>
+static class SavedDevices
+{
+    static string File => System.IO.Path.Combine(PairingKey.Folder, "devices.bin");
+    static readonly object Gate = new();
+
+    public static DeviceBook Load()
+    {
+        try { return DeviceBook.Load(System.IO.File.ReadAllBytes(File)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return new(); }
+    }
+
+    public static void Save(DeviceBook book)
+    {
+        lock (Gate)
+            try
+            {
+                Directory.CreateDirectory(PairingKey.Folder);
+                System.IO.File.WriteAllBytes(File + ".new", book.Save());
+                System.IO.File.Move(File + ".new", File, true); // never half a file
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException) { }
+    }
+}
+
+/// <summary>The letter that turned on the last freecam, tried first the next time.</summary>
+static class SavedLetter
+{
+    static string File => System.IO.Path.Combine(PairingKey.Folder, "freecam-key");
+
+    public static Key Load()
+    {
+        try { return System.IO.File.ReadAllText(File) is { Length: 1 } s && Enum.TryParse<Key>(s, out var k) && Enum.IsDefined(k) ? k : Key.P; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return Key.P; }
+    }
+
+    public static void Save(Key k)
+    {
+        try { if (Load() != k) { Directory.CreateDirectory(PairingKey.Folder); System.IO.File.WriteAllText(File, k.ToString()); } }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+}
+
+/// <summary>The secret in the QR code, until a phone has used it. Only this Windows user can read it.</summary>
 static class PairingKey
 {
-    public static string Folder => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SlopCam");
+    /// <summary>Where SlopCam keeps its few settings. Tests use a folder of their own.</summary>
+    public static string Folder => Environment.GetEnvironmentVariable("SLOPCAM_DATA") ?? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SlopCam");
     static string File => System.IO.Path.Combine(Folder, "pairing.bin");
 
     public static byte[] Load()
@@ -257,12 +339,17 @@ static class PairingKey
     public static byte[] Create()
     {
         var key = RandomNumberGenerator.GetBytes(16);
+        Keep(key);
+        return key;
+    }
+
+    public static void Keep(byte[] key)
+    {
         try
         {
             Directory.CreateDirectory(Folder);
             System.IO.File.WriteAllBytes(File, ProtectedData.Protect(key, null, DataProtectionScope.CurrentUser));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // still works until the app closes
-        return key;
     }
 }

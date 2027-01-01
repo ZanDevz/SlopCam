@@ -56,14 +56,24 @@ static class Program
                 form.Close();
             };
         // Weak Wi-Fi: --slow PROCESS SECONDS MBPS LOSS SETTINGS-JSON REPORT films a program for a phone behind a bad link. PROCESS "self" is this test game.
-        if (args is ["--window-picture", var picture]) // the PC window, drawn into a file
+        if (args is ["--window-picture", var picture, ..]) // the PC window, drawn into a file
         {
+            string own = Directory.CreateTempSubdirectory("slopcam").FullName; // not the user's own settings
+            Environment.SetEnvironmentVariable("SLOPCAM_DATA", own);
+            if (args.Length > 3) System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = System.Globalization.CultureInfo.CurrentUICulture = new(args[3]);
             var app = new SlopCam.App.App();
             app.InitializeComponent();
             typeof(System.Windows.Application).GetField("_startupUri", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(app, null); // this opens the window itself
             var w = new SlopCam.App.MainWindow { ShowInTaskbar = false, ShowActivated = false, Left = -4000, WindowStartupLocation = System.Windows.WindowStartupLocation.Manual };
             w.Loaded += async (_, _) =>
             {
+                var phones = new List<FakePhone>();
+                for (int i = 0; i < (args.Length > 2 ? int.Parse(args[2]) : 0); i++)
+                {
+                    phones.Add(new FakePhone { Name = new[] { "TECNO SPARK 20", "Rina's Galaxy A52s 5G with a long name" }[i % 2] });
+                    await phones[^1].ConnectAsync(w.Server.Port, w.Code);
+                    await Task.Delay(500);
+                }
                 await Task.Delay(700);
                 var content = (System.Windows.FrameworkElement)w.Content;
                 var canvas = new System.Windows.Media.DrawingVisual();
@@ -77,7 +87,9 @@ static class Program
                 bitmap.Render(canvas);
                 var png = new System.Windows.Media.Imaging.PngBitmapEncoder { Frames = { System.Windows.Media.Imaging.BitmapFrame.Create(bitmap) } };
                 using (var file = File.Create(picture)) png.Save(file);
+                phones.ForEach(p => p.Dispose());
                 w.Close();
+                Directory.Delete(own, true);
             };
             app.Run(w);
             return 0;

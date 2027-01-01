@@ -17,14 +17,17 @@ public class PitchTests(ITestOutputHelper output)
         public int X, Moved;
         public bool Right;
         double _goal = pitch, _speed;
-        public void MoveMouse(int dx, int dy) { Assert.True(Right, "the freecam only turns while the button is down"); X += dx; Moved += Math.Abs(dy); _goal -= dy / 2.67 * 0.75 * strength; }
-        public void Wheel(int units) { }
+        public void MoveMouse(int dx, int dy) { Assert.True(Right, "the freecam only turns while the button is down"); X += dx; Moved += Math.Abs(dy); _goal -= dy / 2.67 * 0.75 * strength / Tuning.Slowdown(_fov); }
+        double _fov = 70, _wheel;
+        public void Wheel(int units) => _wheel += units;
         public void RightButton(bool down) => Right = down;
         public void Key(Key key, bool down) { }
         /// <summary>Somebody at the PC looks around with the mouse there.</summary>
         public void Hand(double degrees) => _goal += degrees;
         public void Draw(double dt)
         {
+            double part = _wheel * Math.Min(1, dt * 12); // the view widens a little at first, as it does in the real game
+            _wheel -= part; _fov = Math.Clamp(_fov - part / 120 * 2.5 / Tuning.Slowdown(_fov), 1, 120);
             if (lag < 0.02) Pitch = _goal;
             else for (int i = 0; i < 8; i++) { double w = 2 / lag, h = dt / 8; _speed += (w * w * (_goal - Pitch) - 2 * w * _speed) * h; Pitch += _speed * h; }
             double over = Pitch - Math.Clamp(Pitch, -90, 90); // the way that it could not go is lost
@@ -113,7 +116,7 @@ public class PitchTests(ITestOutputHelper output)
         var game = new Game(-8, 1);
         var phone = new Phone(game);
         phone.Hold(4);
-        game.Hand(-40); phone.Map.MouseMoved((int)(40 * 2.67 * 4 / 3));
+        game.Hand(-40); phone.Map.MouseMoved((int)(40 * 2.67 * 4 / 3 * Tuning.Slowdown(phone.Map.Fov)));
         phone.Hold(3);
         Assert.InRange(game.Pitch, -1.5, 1.5);
     }

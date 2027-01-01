@@ -1,22 +1,29 @@
 namespace SlopCam.Core;
 
 /// <summary>
-/// How the picture sits in the camera right now: leaned over and shaken. Most games' freecam has no key for leaning, and all of
-/// them smooth a shake away, so both are done to the picture itself. That works the same in every game.
+/// How the picture sits in the camera right now: leaned over and shaken. Every freecam smooths a shake away, and some have no
+/// key for leaning, so this is done to the picture itself.
 /// </summary>
 /// <param name="Angle">Degrees the camera leans, clockwise.</param>
 /// <param name="X">How far a shake moves the view to the right, in heights of the shown picture.</param>
 /// <param name="Y">The same, downwards.</param>
 /// <param name="Room">How far X and Y may go. The picture is enlarged by as much, so that no edge ever shows.</param>
-public readonly record struct Pose(float Angle, float X, float Y, float Room)
+/// <param name="Least">The picture is always enlarged by this much, so that leaning does not make it grow and shrink.</param>
+public readonly record struct Pose(float Angle, float X, float Y, float Room, float Least = 1)
 {
-    public bool IsLevel => Math.Abs(Angle) < 0.5f && Math.Abs(X) < 0.0015f && Math.Abs(Y) < 0.0015f && Room < 0.003f;
+    public bool IsLevel => Math.Abs(Angle) < 0.5f && Math.Abs(X) < 0.0015f && Math.Abs(Y) < 0.0015f && Room < 0.003f && Least < 1.001f;
     public static Pose Between(in Pose a, in Pose b, float k) =>
-        new(a.Angle + (b.Angle - a.Angle) * k, a.X + (b.X - a.X) * k, a.Y + (b.Y - a.Y) * k, a.Room + (b.Room - a.Room) * k);
+        new(a.Angle + (b.Angle - a.Angle) * k, a.X + (b.X - a.X) * k, a.Y + (b.Y - a.Y) * k, a.Room + (b.Room - a.Room) * k, a.Least + (b.Least - a.Least) * k);
 }
 
 public static class Tilt
 {
+    /// <summary>
+    /// Enlarged by this much, an upright picture stays filled at every angle, if the window gave it room to the sides. The
+    /// freecam is zoomed out by as much (see <see cref="InputMapper.Widen"/>), so nothing seems cut off.
+    /// </summary>
+    public const float Steady = 1.2f;
+
     /// <summary>
     /// How much a picture of <paramref name="w"/> x <paramref name="h"/> has to be enlarged so that it stays filled when it
     /// leans, given that <paramref name="allW"/> x <paramref name="allH"/> were filmed. The phone uses the same formula.
@@ -24,7 +31,7 @@ public static class Tilt
     public static double Enlarge(double w, double h, double allW, double allH, in Pose p)
     {
         double a = p.Angle * Math.PI / 180, cos = Math.Abs(Math.Cos(a)), sin = Math.Abs(Math.Sin(a)), room = 2 * Math.Clamp(p.Room, 0, 0.2) * h;
-        return Math.Max(1, Math.Max((w * cos + h * sin) / (allW - room), (h * cos + w * sin) / (allH - room)));
+        return Math.Max(Math.Max(1, p.Least), Math.Max((w * cos + h * sin) / (allW - room), (h * cos + w * sin) / (allH - room)));
     }
 
     /// <summary>Draws one plane of a picture leaned and shaken. The size of the output is what is shown; the input is all that was filmed.</summary>

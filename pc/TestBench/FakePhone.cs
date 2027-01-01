@@ -38,6 +38,11 @@ public sealed class FakePhone : IDisposable
     double _reported;
     static double NowMs => Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency;
 
+    /// <summary>What this phone is known by, once it has been paired.</summary>
+    public (byte[] Id, byte[] Key)? Known { get; set; }
+    /// <summary>What it calls itself.</summary>
+    public string Name { get; set; } = "Fake phone";
+
     public async Task<bool> ConnectAsync(int port, byte[] pairingKey)
     {
         await _tcp.ConnectAsync("127.0.0.1", port);
@@ -48,13 +53,16 @@ public sealed class FakePhone : IDisposable
         if (Encoding.ASCII.GetString(hello, 0, 4) != "SLOP" || hello[4] != CamServer.Version) return false;
         using var own = new Ephemeral();
         byte[] nonce = RandomNumberGenerator.GetBytes(16), serverNonce = hello[5..21], serverPublic = hello[21..], mine = own.Public;
-        var keys = new SessionKeys(pairingKey, serverNonce, nonce, serverPublic, mine, own.Agree(serverPublic));
-        await s.WriteAsync((byte[])[.. nonce, .. mine, .. keys.ClientProof]);
+        var (id, key) = Known ?? (new byte[16], pairingKey);
+        var keys = new SessionKeys(id, key, serverNonce, nonce, serverPublic, mine, own.Agree(serverPublic));
+        await s.WriteAsync((byte[])[.. id, .. nonce, .. mine, .. keys.ClientProof]);
         var answer = new byte[33];
         await s.ReadExactlyAsync(answer);
         if (answer[0] != 1 || !CryptographicOperations.FixedTimeEquals(answer.AsSpan(1), keys.ServerProof)) return false;
         (_in, _out) = (new(keys.ServerToClient), new(keys.ClientToServer));
         (_up, _down) = (new(keys.UdpUp, keys.SessionId), new(keys.UdpDown, keys.SessionId));
+        Known ??= (keys.DeviceId, keys.DeviceKey);
+        await SendAsync(ClientMessage.Device, Encoding.UTF8.GetBytes($$"""{"name":"{{Name}}","system":"Android 15"}"""));
         _ = Task.Run(UdpLoop);
         _ = Task.Run(async () => { try { while (true) { await SendAsync(ClientMessage.Alive); await Task.Delay(1000); } } catch (Exception e) when (e is ObjectDisposedException or IOException or InvalidOperationException) { } });
         _ = Task.Run(async () => { try { while (true) { Report(); await Task.Delay(15); } } catch (Exception e) when (e is ObjectDisposedException or SocketException) { } });

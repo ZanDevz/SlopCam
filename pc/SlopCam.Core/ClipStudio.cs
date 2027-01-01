@@ -32,8 +32,8 @@ public sealed class ClipStudio(VideoPipeline video, string folder) : IAsyncDispo
     Process? _recorder;
     Task _running = Task.CompletedTask;
     uint _nextId = (uint)Environment.TickCount;
-    /// <summary>How much more than the picture is recorded, so that it can lean over afterwards. Enough for 40 degrees.</summary>
-    const double Room = 1.6;
+    /// <summary>How much more than the picture is recorded, so that it can lean over afterwards.</summary>
+    const double Room = VideoPipeline.RoomToLean;
     readonly CancellationTokenSource _closing = new();
     readonly object _poseGate = new();
     readonly List<Task> _finishing = [];
@@ -238,7 +238,7 @@ public sealed class ClipStudio(VideoPipeline video, string folder) : IAsyncDispo
     }
 
     /// <summary>Takes the picture that is on the screen this very moment, at the game's own resolution.</summary>
-    public async Task<bool> PhotoAsync(GameWindow game)
+    public async Task<bool> PhotoAsync(GameWindow game, Look? look = null)
     {
         if (VideoPipeline.FindFfmpeg() is not { } ffmpeg || video.Size() is not { } source) return false;
         var area = video.Source == VideoSource.Screen ? (0, 0, source.W, source.H) : game.ClientArea() ?? default;
@@ -251,6 +251,7 @@ public sealed class ClipStudio(VideoPipeline video, string folder) : IAsyncDispo
         int shownW = Math.Min(w, p.ShownWidth), shownH = Math.Min(h, p.ShownHeight);
         var leaned = new byte[shownW * shownH * 4];
         Tilt.Draw(pixels, 0, w, h, leaned, 0, shownW, shownH, 4, pose, Tilt.Enlarge(shownW, shownH, w, h, pose));
+        look?.Apply(leaned);
         var clip = Add(true);
         try
         {

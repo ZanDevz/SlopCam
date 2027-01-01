@@ -22,8 +22,13 @@ public record VideoSettings(Shape Shape = Shape.Vertical, int Short = 1080, int 
 public sealed class VideoPipeline(GameWindow game)
 {
     static readonly string[] Encoders = ["h264_nvenc", "h264_amf", "h264_qsv", "h264_mf", "libx264"];
-    /// <summary>Enough for a lean of 20 degrees before the picture has to come closer; a third more to send.</summary>
-    const double LiveRoom = 1.35;
+    /// <summary>
+    /// How much more is filmed than shown, in each direction at most. An upright picture that leans needs as much as it is high;
+    /// one that only shakes needs next to nothing.
+    /// </summary>
+    public const double RoomToLean = 16 / 9.0, RoomToShake = 1.12;
+    public double Room { get => _room; set => Change(() => _room = value, _room != value); }
+    double _room = RoomToLean;
     /// <summary>Width by height of the part of the live picture that is meant to be seen, from its middle.</summary>
     public double Shown { get; private set; } = 9 / 16.0;
     const double SharpBits = 0.075; // bits per pixel below which fast motion turns to mush
@@ -165,20 +170,20 @@ public sealed class VideoPipeline(GameWindow game)
 
         Encoding Encode(int mbps, Picture? before)
         {
-            var picture = Picture.Of(source, s.Shape, SharpestSide(source, s, mbps, before), false, LiveRoom, true);
+            var picture = Picture.Of(source, s.Shape, SharpestSide(source, s, mbps, before), false, _room, true);
             Shown = (double)picture.ShownWidth / picture.ShownHeight;
             return new Encoding(ffmpeg, BuildArguments(s, picture, mbps), mbps, picture, stop.Token);
         }
     }
 
     /// <summary>A smaller but clean picture beats a large smeared one, so the size follows the bitrate.</summary>
-    static int SharpestSide((int, int) source, VideoSettings s, int mbps, Picture? before)
+    int SharpestSide((int, int) source, VideoSettings s, int mbps, Picture? before)
     {
         double pixels = mbps * 1e6 / s.Fps / SharpBits;
         int now = before is { } b ? Math.Min(b.ShownWidth, b.ShownHeight) : 0;
         foreach (int side in new[] { 1440, 1080, 900, 720, 540, 432 }.Where(x => x < s.Short).Prepend(s.Short))
         {
-            var p = Picture.Of(source, s.Shape, side, false, LiveRoom, true);
+            var p = Picture.Of(source, s.Shape, side, false, _room, true);
             // Growing takes some headroom, or the size would flip back and forth.
             if ((double)p.Width * p.Height <= (now > 0 && Math.Min(p.ShownWidth, p.ShownHeight) > now ? pixels * 0.85 : pixels)) return side;
         }
@@ -245,7 +250,7 @@ public sealed class VideoPipeline(GameWindow game)
         /// <param name="shortSide">Pixels along the shorter side.</param>
         /// <param name="enlarge">Whether a small window may be blown up to reach that.</param>
         /// <param name="room">How many times as much to film, at most, in each direction.</param>
-        /// <param name="samePixels">Whether the whole may have no more pixels than the shown part alone would have had.</param>
+        /// <param name="samePixels">Whether the whole may have only a third more pixels than the shown part alone would have had.</param>
         public static Picture Of((int W, int H) source, Shape shape, int shortSide, bool enlarge, double room = 1, bool samePixels = false)
         {
             if (shape == Shape.Auto) shape = source.W >= source.H ? Shape.Horizontal : Shape.Vertical;
@@ -256,7 +261,7 @@ public sealed class VideoPipeline(GameWindow game)
             int w = source.W - 2 * cropX, h = source.H - 2 * cropY, small = Math.Min(w, h);
             int allW = (int)Math.Min(source.W, w * room), allH = (int)Math.Min(source.H, h * room);
             double side = (enlarge ? shortSide : Math.Min(shortSide, small)) & ~1;
-            if (samePixels) side = (int)(side * Math.Sqrt((double)w * h / ((double)allW * allH))) & ~1;
+            if (samePixels) side = (int)(side * Math.Min(1, Math.Sqrt(4 / 3.0 * w * h / ((double)allW * allH)))) & ~1;
             int Even(double n) => (int)Math.Round(n / 2) * 2;
             int shownW = Even(side * x / Math.Min(x, y)), shownH = Even(side * y / Math.Min(x, y));
             return new(allW > w ? Even((double)shownW * allW / w) : shownW, allH > h ? Even((double)shownH * allH / h) : shownH,
@@ -307,7 +312,7 @@ public sealed class VideoPipeline(GameWindow game)
     public (string Filter, Picture Picture, (int W, int H) Window)? Small(int shortSide, int fps)
     {
         if (Size() is not { } size) return null;
-        var p = Picture.Of(size, _settings.Shape, shortSide, false, LiveRoom);
+        var p = Picture.Of(size, _settings.Shape, shortSide, false, _room);
         var target = _source == VideoSource.Screen ? "monitor_idx=0" : $"hwnd={(ulong)game.Handle}";
         return ($"gfxcapture={target}:crop_left={p.CropX}:crop_right={p.CropX}:crop_top={p.CropY}:crop_bottom={p.CropY}:width={p.Width}:height={p.Height}:resize_mode=scale:scale_mode=bicubic:max_framerate={fps}:capture_cursor=0,hwdownload,format=bgra", p, size);
     }

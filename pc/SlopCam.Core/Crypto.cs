@@ -18,19 +18,26 @@ public sealed class SessionKeys
     public byte[] UdpUp { get; }
     public byte[] UdpDown { get; }
     public uint SessionId { get; }
+    /// <summary>What a phone that was just paired is known by from now on, and its own secret for the next time.</summary>
+    public byte[] DeviceId { get; }
+    public byte[] DeviceKey { get; }
 
+    /// <param name="device">Who the phone says it is; all zero while it is being paired.</param>
+    /// <param name="key">The secret from the code while it is being paired, and its own afterwards.</param>
     /// <param name="shared">The X coordinate of the P-256 key agreement.</param>
-    public SessionKeys(byte[] pairingKey, byte[] serverNonce, byte[] clientNonce, byte[] serverPublic, byte[] clientPublic, byte[] shared)
+    public SessionKeys(byte[] device, byte[] key, byte[] serverNonce, byte[] clientNonce, byte[] serverPublic, byte[] clientPublic, byte[] shared)
     {
-        byte[][] said = [serverNonce, clientNonce, serverPublic, clientPublic, shared];
-        ClientProof = Mac(pairingKey, "client", said);
-        ServerProof = Mac(pairingKey, "server", said);
-        var session = Mac(pairingKey, "session", said);
+        byte[][] said = [device, serverNonce, clientNonce, serverPublic, clientPublic, shared];
+        ClientProof = Mac(key, "client", said);
+        ServerProof = Mac(key, "server", said);
+        var session = Mac(key, "session", said);
         ServerToClient = Mac(session, "s2c")[..16];
         ClientToServer = Mac(session, "c2s")[..16];
         UdpUp = Mac(session, "udp-up")[..16];
         UdpDown = Mac(session, "udp-down")[..16];
         SessionId = BinaryPrimitives.ReadUInt32BigEndian(Mac(session, "id"));
+        DeviceId = Mac(session, "device-id")[..16];
+        DeviceKey = Mac(session, "device")[..16];
     }
 
     static byte[] Mac(byte[] key, string label, params byte[][] parts)

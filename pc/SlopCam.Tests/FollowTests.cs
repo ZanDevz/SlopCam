@@ -137,7 +137,7 @@ public class FollowTests(ITestOutputHelper output)
     static List<double> Play(Func<double, double> thing, double seconds, double sensitivity = 1, double lag = 1 / Math.PI, double late = 0.045, double gone = -1, int fps = 60)
     {
         var mouse = new Mouse();
-        var map = new InputMapper(mouse) { Tuning = new(LagSeconds: lag) };
+        var map = new InputMapper(mouse) { Traits = new(TiltRate: 90), Tuning = new(LagSeconds: lag) };
         var phone = new ControlState { Epoch = 1, Flags = ControlFlags.HoldRight };
         map.Apply(phone);
         Assert.False(map.Follow(), "the camera is still on its way to the ground");
@@ -214,7 +214,7 @@ public class FollowTests(ITestOutputHelper output)
     public void Takes_the_camera_from_the_phone_and_gives_it_back_without_a_jump()
     {
         var mouse = new Mouse();
-        var map = new InputMapper(mouse);
+        var map = new InputMapper(mouse) { Traits = new(TiltRate: 90) };
         Assert.False(map.Follow()); // nobody there yet
         var phone = new ControlState { Epoch = 1, Flags = ControlFlags.Aim | ControlFlags.HoldRight, Yaw = 40, Pitch = 5 };
         void Run(int n) { for (int i = 0; i < n; i++) map.Glide(0.008); }
