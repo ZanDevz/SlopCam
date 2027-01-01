@@ -40,6 +40,8 @@ public sealed class GameForm : Form
     public void DrawEvery(int ms) => Volatile.Write(ref _every, ms);
     /// <summary>Turns through the same slow spring as the real freecam. Off, the view turns at once, which is easier to measure.</summary>
     public bool Springy;
+    /// <summary>How stiff turning is, in swings a second.</summary>
+    public double Stiff = 1;
     // Games differ in what their freecam is switched on with and what it can do.
     public Keys Toggle = Keys.P;
     public bool HidesPointer = true, Tilts = true, DoubleTapLevels = true, ShiftSlows = true, ArrowsSpeedUp = true;
@@ -222,7 +224,7 @@ public sealed class GameForm : Form
             _pitchGoal -= _turnY / 2.67 * 0.75 * share;
             for (double left = dt / 1000; left > 0; left -= 0.002)
             {
-                const double w = 2 * Math.PI;
+                double w = 2 * Math.PI * Stiff;
                 double h = Math.Min(left, 0.002);
                 _yawSpeed += (w * w * (_yawGoal - _yaw) - 2 * w * _yawSpeed) * h; _yaw += _yawSpeed * h;
                 _pitchSpeed += (w * w * (_pitchGoal - _pitch) - 2 * w * _pitchSpeed) * h; _pitch += _pitchSpeed * h;

@@ -13,6 +13,7 @@ public sealed class PitchKeeper
     const double Soft = 78, Hurry = 2.8;    // from here on the camera hurries to the end
     const double Beyond = 60, Enough = 90;  // and is pushed beyond it by so much, in all; that makes up for any likely error
     const double Rests = 4;                 // degrees that the spring may still hold when it goes back
+    const double SoftRests = 20;            // the same for a soft one, which would take a second longer to let go of the rest
     const double FirstPush = 225, PushSpeed = 750, Settles = 0.7; // degrees, enough from anywhere; degrees a second; seconds to come to rest
     const double Measuring = 1.2;           // seconds until the game's frame rate is certain, which only shows while the view moves
     const double Ease = 0.3;                // seconds to swing to where the phone points
@@ -22,6 +23,7 @@ public sealed class PitchKeeper
     double _down, _still; // degrees pushed towards the ground, and seconds since
     double _knownFor, _ease, _want, _pushed;
     double _from = -End; // the end that it touched last; only since then can its place be wrong
+    double _soft = 1; // how many times as long the game's spring takes as Roblox's own
     int _end; // 1 while pushing against the upper end, -1 against the lower
     bool _swing;
 
@@ -53,7 +55,7 @@ public sealed class PitchKeeper
             double missing = FirstPush - _down + coming;
             if (missing > 0.5) { _still = 0; return -Math.Min(missing, PushSpeed * dt); }
             _still += dt;
-            if (_still < Settles) return 0;
+            if (_still < Settles * _soft) return 0;
             // On the ground, with what the spring still holds: that depends on the mouse alone, not on where the camera began.
             (_at, _rest, _knownFor) = (-End, _rest - _at - End, 0);
             Known = _swing = true;
@@ -69,15 +71,16 @@ public sealed class PitchKeeper
         if (_end == 0 && Math.Abs(want) > End) (_end, _pushed) = (Math.Sign(want), 0);
         if (_end == 0) return Math.Clamp(want + _ease, -End, End) - will;
         // Once begun, finish it, even if the phone is already on its way back: half of it would leave the camera askew.
-        if (_pushed < Enough)
+        // A soft spring holds on to all of it for long, and the camera would stick to the ground. So push it less far.
+        if (_pushed < Enough / _soft)
         {
-            double by = _end * (End + Beyond) - will;
+            double by = _end * (End + Beyond / _soft) - will;
             _pushed += Math.Max(0, by * _end);
             return by;
         }
         // What the spring still holds must run out against the end; taking it back would be another guess.
         double left = (will - _end * End) * _end;
-        if (want * _end >= End || left > Rests) return left < 0 ? -left * _end : 0;
+        if (want * _end >= End || left > (_soft > 1.2 ? SoftRests : Rests)) return left < 0 ? -left * _end : 0;
         _end = 0;
         _ease = Math.Clamp(will, -End, End) - want;
         return 0;
@@ -89,6 +92,7 @@ public sealed class PitchKeeper
     {
         if (!Known) _down -= by;
         _rest += by;
+        _soft = Math.Clamp(lag * Math.PI, 1, 3);
         if (lag < 0.02) { _at = _rest; _speed = 0; }
         else
         {

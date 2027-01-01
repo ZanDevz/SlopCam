@@ -271,7 +271,7 @@ public sealed class InputMapper(IInputSink sink)
         _turned = 0;
         int dx = _turn.Step(dt, Tuning.LagSeconds), dy = _tilt.Step(dt, Tuning.LagSeconds);
         if (dx != 0 || dy != 0) sink.MoveMouse(dx, dy);
-        _pitch.Moved(-dy / counts / PitchRatio, dt, Tuning.LagSeconds);
+        _pitch.Moved(-dy / counts / PitchRatio, dt, _traits.TurnStiff > 0 ? 1 / (Math.PI * _traits.TurnStiff) : Tuning.LagSeconds);
         _follow?.Moved(dx / counts, -dy / counts / PitchRatio, dt);
         _clock += dt;
         double looked = _yawWas.Now;

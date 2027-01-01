@@ -9,6 +9,11 @@ namespace SlopCam.Core;
 public sealed record GameTraits(Key? Toggle = Key.P, double TiltRate = 0, LevelBy Level = LevelBy.Turning, double SlowBy = 1, bool Faster = false)
 {
     public bool Tilts => TiltRate != 0;
+    /// <summary>
+    /// Swings a second of the spring that the camera turns by, as it was seen: 1 in Roblox's own, and half of that in a game where
+    /// the camera stayed askew after each look at the ground. 0 is not seen. Only <see cref="PitchKeeper"/> uses it; the mouse moves as ever.
+    /// </summary>
+    public double TurnStiff { get; init; }
 }
 
 public enum LevelBy { Turning, DoubleTap, KeyX }
@@ -43,6 +48,8 @@ public sealed class GameScan(Func<Shot?> look, IInputSink sink, Func<double>? cl
     Shot? Look() => look();
     /// <summary>What was measured, for diagnostics.</summary>
     public string Log { get; private set; } = "";
+    /// <summary>How soft the spring was that the last nudge showed, in swings a second; 0 if it was not softer than Roblox's own.</summary>
+    public double Soft { get; private set; }
 
     static Shot? LookAt(GameWindow game)
     {
@@ -97,6 +104,7 @@ public sealed class GameScan(Func<Shot?> look, IInputSink sink, Func<double>? cl
             bool pinned = Pinned(start, last, seen[^1].X);
             _drove = drives && !pinned;
             var found = Judge(seen, pinned, drives);
+            Soft = found == Nudged.Freecam ? Softness(seen) : 0;
             Log = $"x{harder}{(pinned ? " pinned" : "")}{(drives ? " drives" : "")} {string.Join(' ', seen.Select(s => $"{s.At:0}:{s.X:0.000}"))}";
             sink.MoveMouse(-counts, 0);
             await Wait(120, ct);
@@ -115,6 +123,25 @@ public sealed class GameScan(Func<Shot?> look, IInputSink sink, Func<double>? cl
         // On a spring, two thirds are still missing after a quarter of a second. Without one, all of it is there with the next picture.
         var early = seen.Where(s => s.At is > 200 and < 360 && !double.IsNaN(s.X)).Select(s => s.X / all).ToArray();
         return early.Length > 0 && early[0] < 0.75 ? Nudged.Freecam : Nudged.Unsure;
+    }
+
+    /// <summary>
+    /// Swings a second of the spring that fits a nudge, or 0. Only one that is clearly softer than Roblox's own counts: with so few
+    /// looks at it, a game that shows its pictures late seems a little soft, too.
+    /// </summary>
+    public static double Softness(IReadOnlyList<(double At, double X)> seen)
+    {
+        const double Shown = 0.02; // seconds until a picture can be seen, at the least
+        double best = double.MaxValue, soft = 0, size = seen.Sum(s => s.X * s.X);
+        if (seen.Count < 5 || double.IsNaN(size)) return 0;
+        for (double hz = 0.25; hz <= 2; hz += 0.01)
+        {
+            double Part(double ms) { double x = 2 * Math.PI * hz * Math.Max(0, ms / 1000 - Shown); return 1 - (1 + x) * Math.Exp(-x); }
+            double along = seen.Sum(s => s.X * Part(s.At)), all = along / seen.Sum(s => Part(s.At) * Part(s.At));
+            double off = size - all * along;
+            if (off < best) (best, soft) = (off, hz);
+        }
+        return best < 0.006 * size && soft is > 0.3 and < 0.7 ? soft : 0;
     }
 
     /// <summary>Whether something in the middle stayed where it was, although everything else moved: the player's figure or car.</summary>
@@ -176,7 +203,7 @@ public sealed class GameScan(Func<Shot?> look, IInputSink sink, Func<double>? cl
     /// <param name="part">Told how far it is, from 0 to 1.</param>
     public async Task<GameTraits> TraitsAsync(Key? toggle, Action<double> part, CancellationToken ct)
     {
-        var t = new GameTraits(toggle);
+        var t = new GameTraits(toggle) { TurnStiff = Soft };
         await Wait(500, ct); // the nudge before has to come to rest
         part(0);
 

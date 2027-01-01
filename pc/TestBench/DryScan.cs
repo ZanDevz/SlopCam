@@ -52,6 +52,14 @@ static class DryScan
             var got = await scan.NudgeAsync(default);
             lines.Add($"{(got is { } g && right.Contains(g) ? "PASS" : "FAIL")}  {what}, {fps} fps: {got} (pushed back to {world.Left}) {scan.Log}");
         }
+        async Task Soft(double stiff, double fps, Action<GameForm> set)
+        {
+            var form = new GameForm { Springy = true, FreecamOn = true, Stiff = stiff }; set(form); form.Begin();
+            var world = new World(form, fps);
+            var scan = new GameScan(world.Look, world, world.Clock, world.Wait);
+            await scan.NudgeAsync(default);
+            lines.Add($"{((stiff < 0.7 ? scan.Soft == 0 || Math.Abs(scan.Soft / stiff - 1) < 0.15 : scan.Soft == 0) ? "PASS" : "FAIL")}  a spring of {stiff} looking {form.StartsAt}, {fps} fps: soft {scan.Soft:0.00} {scan.Log}");
+        }
         async Task Traits(string what, GameTraits right, Action<GameForm> set, double fps = 60)
         {
             var form = new GameForm { Springy = true, FreecamOn = true }; set(form); form.Begin();
@@ -91,6 +99,8 @@ static class DryScan
                 await Traits("nothing but looking and flying", new(Key.P), f => (f.Tilts, f.ArrowsSpeedUp, f.ShiftSlows) = (false, false, false), fps);
             }
         }
+        if (seed == 5) foreach (double fps in new[] { 30.0, 45, 60, 144 }) foreach (double stiff in new[] { 0.4, 0.5, 0.6, 1, 2 }) foreach (int at in new[] { -8, -60, 15 }) foreach (bool trees in new[] { false, true })
+            Soft(stiff, fps, f => (f.StartsAt, f.Trees) = (at, trees)).GetAwaiter().GetResult();
         if (seed == 5) All().GetAwaiter().GetResult();
         // From anywhere, looking anywhere: what it finds must not depend on the view.
         var dice = new Random(seed);

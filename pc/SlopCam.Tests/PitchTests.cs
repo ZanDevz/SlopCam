@@ -35,14 +35,15 @@ public class PitchTests(ITestOutputHelper output)
         }
     }
 
-    sealed class Phone(Game game, double lag = 1 / Math.PI)
+    sealed class Phone(Game game, double lag = 1 / Math.PI, double stiff = 0)
     {
-        public readonly InputMapper Map = new(game) { Tuning = new(LagSeconds: lag) };
+        public readonly InputMapper Map = new(game) { Tuning = new(LagSeconds: lag), Traits = new() { TurnStiff = stiff } };
         const float Level = 10; // the phone counts from 10 degrees below the horizon
         public ControlState Now = new() { Epoch = 1, Pitch = Level, Flags = ControlFlags.Aim | ControlFlags.HoldRight };
+        int _steps; // or the game would run twice as fast while the phone tips
         public void Hold(double seconds, Action? each = null)
         {
-            for (int i = 0; i < seconds * 120; i++) { Map.Apply(Now); Map.Glide(1 / 120.0); if (i % 2 == 0) game.Draw(1 / 60.0); each?.Invoke(); }
+            for (int i = 0; i < seconds * 120; i++) { Map.Apply(Now); Map.Glide(1 / 120.0); if (_steps++ % 2 == 0) game.Draw(1 / 60.0); each?.Invoke(); }
         }
         /// <summary>Tips the phone at 120 degrees a second, which is brisk.</summary>
         public void Tip(double to)
@@ -139,6 +140,33 @@ public class PitchTests(ITestOutputHelper output)
             output.WriteLine($"after {end}: {game.Pitch:0.0}");
             Assert.InRange(game.Pitch, -10, 10);
         }
+    }
+
+    /// <summary>A freecam that turns half as stiff as Roblox's own. What its spring still held against the end ate up the way back.</summary>
+    [Theory]
+    [InlineData(0.5, 0.5)]
+    [InlineData(0.5, 0.55)]
+    [InlineData(0.5, 0.45)]
+    [InlineData(0.35, 0.35)]
+    [InlineData(2, 2)]
+    public void A_soft_camera_is_level_again_after_looking_up_or_down(double really, double seen)
+    {
+        var game = new Game(-20, 1, 1 / (Math.PI * really));
+        var phone = new Phone(game, stiff: seen);
+        phone.Hold(6);
+        output.WriteLine($"level: {game.Pitch:0.0}");
+        double first = game.Pitch, worst = 0, slowest = 0;
+        foreach (double end in new[] { -86.0, 60, 86, -60, -86, -86, 86 })
+        {
+            phone.Tip(end); phone.Hold(0.3); phone.Tip(0);
+            double t = 0, back = 0;
+            phone.Hold(4, () => { t += 1 / 120.0; if (Math.Abs(game.Pitch) > 12) back = t; });
+            output.WriteLine($"after {end}: {game.Pitch:0.0}, back after {back:0.00} s");
+            worst = Math.Max(worst, Math.Abs(game.Pitch)); slowest = Math.Max(slowest, back);
+        }
+        Assert.InRange(first, -8, 8);
+        Assert.InRange(worst, 0, 8);
+        Assert.InRange(slowest, 0, 0.75 / really);
     }
 
     [Theory]
