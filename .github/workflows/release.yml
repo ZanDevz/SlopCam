@@ -1,5 +1,5 @@
 # A tag such as v2.6.0 makes a release page with the PC program and the unsigned iPhone app, both built here from this code.
-# The Android app is not among them: its signing key never leaves its owner's computer.
+# The Android app is added by hand afterwards: its signing key never leaves its owner's computer.
 name: Release
 on:
   push:
