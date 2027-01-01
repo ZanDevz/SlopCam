@@ -5,6 +5,7 @@ Phone as a camera for Roblox freecam. PC program (C#, WPF), Android app (Kotlin,
 - Build, test and release: `tools/slopcam.ps1` (see `docs/PENGEMBANGAN.md`). Wire format: `docs/PROTOCOL.md`; a change to it needs a new protocol version in all three apps and new reference vectors in all three test suites.
 - `MotionEngine.kt` / `.swift`, `Tilt.kt` / `.swift` / `Tilt.cs` and the photo filters in `PhotoLook.kt` / `.swift` / `Look.cs` hold the same maths. Change them together.
 - Tilt goes to the game's own camera with its C and Z keys (`RollKeeper`) where the scan found that it can; only elsewhere the picture is turned. Shakes are always done to the picture: freecams smooth them away.
+- AR Walk is put away since 2.6.1, as the user decided: it is hidden (`CamViewModel.WALKING`, `CamModel.walkOffered`), not removed, and not to be worked on unless the user asks. See `docs/ARSIP-AR-WALK.md`.
 - AR Walk (`WalkTracker`, `Rise`, `WalkKeeper`): only crouching and standing on tiptoe count since 2.6; walking is for the joystick, as the user decided. The phone sends metres up as a running total, and right and ahead as 0; the PC presses keys by a model of the freecam's spring. With Slow the phone lets its total glide (`Rise.step`). While it is on, turning is 1:1 (`exact`). The camera's pictures never leave the phone. With the gyro on there is one joystick (Move), without it also Look.
 - Tilting is by gyro only, without buttons, and works past 90 degrees. Feature names are English in every language.
 - `GameScan` must leave the game as it found it (level, at its own speed), also when it could not tell. Try changes with `--scan-dry`, seeds 5 to 8.
@@ -16,7 +17,7 @@ Phone as a camera for Roblox freecam. PC program (C#, WPF), Android app (Kotlin,
 - The joystick's ahead is along the ground (`WalkKeeper.AlongGround`): W goes where the camera looks, and it would sink with every step.
 - How fast a freecam flies in studs cannot be seen. `FullSpeed` is only how Roblox's own comes; the user makes up for the rest with Height (`walkScale`, 0.5 to 3).
 - Ultra (`VideoSettings.Large`): `GameWindow.Enlarge` gives the game's window the phone's shape while the freecam is on, and `PutBack` gives it back. Never touch a window that fills the screen or that the user has moved. `TestBench --shape REPORT` tries it without moving the mouse.
-- The phone has two ways to work, never mixed: Joystick (gyro, Up/Down, Look without gyro) and AR Walk (one joystick, turning 1:1, no Up/Down). AR Walk is locked where the Device Scan at the start finds no ARCore or ARKit.
+- With AR Walk back, the phone has two ways to work, never mixed: Joystick (gyro, Up/Down, Look without gyro) and AR Walk (one joystick, turning 1:1, no Up/Down). AR Walk is locked where the Device Scan at the start finds no ARCore or ARKit.
 - No Unity, no browser or HTTPS, no code copied from other projects, no keyboard or mouse hooks.
 - Following an object runs on the PC (`ObjectTracker`, `FollowControl`, `ObjectFollower`); meanwhile the phone's yaw and pitch stand still. In doubt it loses the object; it must never move on to another one. Try changes with `--track-dry` and look at "on something else".
 - Following is put away since 2.2.1: its button is hidden (`CamViewModel.TRACKING`, `CamModel.trackingOffered`). See `docs/ARSIP-TRACK.md` before going on with it.

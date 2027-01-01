@@ -62,7 +62,7 @@
 "pair_title" = "Buka SlopCam di PC, lalu pindai kodenya";
 "pair_hint" = "HP dan PC harus di WiFi yang sama";
 "pair_wrong" = "Itu kode QR lain. Pindai kode di jendela SlopCam di PC-mu.";
-"pair_permission" = "Kamera dipakai untuk membaca kode di layar PC, dan saat AR Walk menyala untuk mengetahui posisi HP di ruangan. Gambarnya tidak pernah keluar dari HP-mu.";
+"pair_permission" = "Kamera hanya dipakai untuk membaca kode di layar PC. Gambarnya tidak pernah keluar dari HP-mu.";
 "pair_allow" = "Izinkan kamera";
 "msg_connecting" = "Menyambung ke %@…";
 "msg_unreachable" = "%@ tidak terjangkau. Pastikan SlopCam terbuka di sana dan keduanya di WiFi yang sama.";

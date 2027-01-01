@@ -62,7 +62,7 @@
 "pair_title" = "Open SlopCam on your PC and scan its code";
 "pair_hint" = "Phone and PC must be on the same Wi-Fi";
 "pair_wrong" = "That is a different QR code. Scan the one in the SlopCam window on your PC.";
-"pair_permission" = "The camera reads the code on your PC screen, and with AR Walk it sees where your phone is in the room. Its pictures never leave your phone.";
+"pair_permission" = "The camera only reads the code on your PC screen. Its pictures never leave your phone.";
 "pair_allow" = "Allow camera";
 "msg_connecting" = "Connecting to %@…";
 "msg_unreachable" = "Cannot reach %@. Check that SlopCam is open there and both are on the same Wi-Fi.";

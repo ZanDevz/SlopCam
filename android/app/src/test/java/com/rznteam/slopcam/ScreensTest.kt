@@ -96,7 +96,7 @@ class ScreensTest {
         }
     }
 
-    @Test fun live() = shoot("live") { CameraScreen(ui.copy(walk = Walk.ON, walkMode = true, settings = Settings(grid = true)), act) { Picture(it) } }
+    @Test fun live() = shoot("live") { CameraScreen(ui.copy(settings = Settings(grid = true)), act) { Picture(it) } }
 
     @Test fun zooming() = shoot("live_zoom") {
         CameraScreen(ui.copy(zoom = 1.7f, settings = Settings(grid = true)), act, wheelOpen = true) { Picture(it) }
@@ -119,7 +119,7 @@ class ScreensTest {
         compose.onNodeWithText("Lanjut").performClick()
         assertEquals(0, done)
         walk = Walk.UNSUPPORTED; compose.waitForIdle()
-        compose.onNodeWithText("Device Not Supported", substring = true).assertExists()
+        if (CamViewModel.WALKING) compose.onNodeWithText("Device Not Supported", substring = true).assertExists()
         compose.onNodeWithText("Lanjut").performClick()
         assertEquals(1, done)
     }
@@ -176,7 +176,7 @@ class ScreensTest {
         compose.setContent { CameraScreen(ui, act) { Box(it) } }
         compose.onNodeWithText("Center").performClick()
         compose.onNodeWithText("Gyro On").performClick()
-        compose.onNodeWithText("AR Walk").performClick()
+        compose.onNodeWithText("AR Walk").run { if (CamViewModel.WALKING) performClick() else assertDoesNotExist() }
         compose.onNodeWithContentDescription("Height Scale").assertDoesNotExist()
         compose.onNodeWithContentDescription("Look").assertDoesNotExist()
         compose.onNodeWithContentDescription("Slow").performClick()
@@ -186,7 +186,7 @@ class ScreensTest {
         compose.onNodeWithContentDescription("Effects").performClick()
         compose.onNodeWithText("PHOTO").performClick()
         compose.onNodeWithContentDescription("Zoom 2×").performClick()
-        assertEquals(listOf("center", "gyro", "walk", "slow", "stabilizer", "shake CAR", "photo true"), act.calls)
+        assertEquals(listOfNotNull("center", "gyro", "walk".takeIf { CamViewModel.WALKING }, "slow", "stabilizer", "shake CAR", "photo true"), act.calls)
         assertEquals(listOf(2f), act.zooms)
 
         compose.onNodeWithContentDescription("Move").performTouchInput { down(center); moveBy(Offset(0f, -400f)); up() }
@@ -245,6 +245,7 @@ class ScreensTest {
     }
 
     @Test fun oneJoystickIsEnoughWithTheGyro() {
+        if (!CamViewModel.WALKING) return
         var photo by androidx.compose.runtime.mutableStateOf(false)
         compose.setContent { CameraScreen(ui.copy(photoMode = photo, walk = Walk.ON, walkMode = true), act) { Box(it) } }
         fun x(name: String) = compose.onNodeWithContentDescription(name).fetchSemanticsNode().boundsInRoot.center.x

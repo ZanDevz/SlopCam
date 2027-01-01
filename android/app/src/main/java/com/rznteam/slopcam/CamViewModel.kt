@@ -123,7 +123,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
     /** True right after a code was scanned or the app was opened: the logo plays before the camera appears. */
     var intro by mutableStateOf(pairing != null)
     var note by mutableStateOf<Note?>(null); private set
-    var walk by mutableStateOf(if (device.gyro) Walk.CHECKING else Walk.UNSUPPORTED); private set
+    var walk by mutableStateOf(if (WALKING && device.gyro) Walk.CHECKING else Walk.UNSUPPORTED); private set
     /** The app works in one of two ways: the phone walks through the game, or the joysticks fly. */
     var walkMode by mutableStateOf(false); private set
     /** True when the app was just opened: it first shows what this phone can do. */
@@ -339,6 +339,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
 
     /** Answers at once on most phones; for one it does not know, ARCore asks Google first. */
     private fun lookForArCore() {
+        if (!WALKING) return tendWalk()
         if (!hasGyro) return
         val found = try { ArCoreApk.getInstance().checkAvailability(getApplication()) } catch (_: RuntimeException) { ArCoreApk.Availability.UNKNOWN_ERROR }
         if (found.isTransient) { main.postDelayed(::lookForArCore, 300); return }
@@ -354,7 +355,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
 
     /** Starts and stops following the phone through the room, whatever just changed. Only on the main thread. */
     private fun tendWalk() {
-        walkMode = settings.walk && !walkFailed && walk >= Walk.OFF && mayUseCamera()
+        walkMode = WALKING && settings.walk && !walkFailed && walk >= Walk.OFF && mayUseCamera()
         turnWithPhone(hasGyro && (walkMode || prefs.getBoolean("gyro-on", true))) // who walks with the phone turns with it, too
         val wanted = walkMode && client != null
         val gone = pc == PcState.WAITING_FOR_GAME || pc == PcState.FREECAM_OFF || pc == PcState.FREECAM_MISSING // otherwise it is back in a moment
@@ -535,6 +536,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
         const val FASTEST = 4f
         /** Following an object is put away until it holds on to it in every game; see docs/ARSIP-TRACK.md. */
         const val TRACKING = false
+        /** AR Walk is put away, too; see docs/ARSIP-AR-WALK.md. */
+        const val WALKING = false
     }
 
     override fun onCleared() {

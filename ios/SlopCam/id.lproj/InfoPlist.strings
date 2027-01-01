@@ -1,4 +1,4 @@
-"NSCameraUsageDescription" = "Kamera dipakai untuk membaca kode di layar PC, dan untuk mengetahui posisi HP di ruangan saat AR Walk menyala. Gambarnya tetap di HP.";
+"NSCameraUsageDescription" = "Kamera hanya dipakai untuk membaca kode di layar PC. Gambarnya tetap di HP.";
 "NSLocalNetworkUsageDescription" = "SlopCam berbicara dengan PC-mu lewat WiFi-mu sendiri.";
 "NSPhotoLibraryAddUsageDescription" = "Klip dan foto disimpan ke galerimu.";
 "NSMotionUsageDescription" = "Memutar HP memutar kamera di dalam game.";

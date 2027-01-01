@@ -159,7 +159,7 @@ fun CameraScreen(ui: CamUi, act: CamActions, trayOpen: Boolean = false, wheelOpe
             if (ui.walkMode) WalkPill(ui) else GyroSwitch(ui, Modifier, act::toggleGyro)
             Row(verticalAlignment = Alignment.CenterVertically) { ShapeButton(ui, act); SettingsButton(act) }
         }
-        ControlModes(ui, Modifier.align(Alignment.TopCenter).safeTop().padding(top = TopBar), act::toggleWalk)
+        if (CamViewModel.WALKING) ControlModes(ui, Modifier.align(Alignment.TopCenter).safeTop().padding(top = TopBar), act::toggleWalk)
         Message(ui, act)
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
             if (ready) {
@@ -355,7 +355,7 @@ private fun BoxScope.Message(ui: CamUi, act: CamActions) {
     val offer = connected && (ui.pc == PcState.FREECAM_OFF || ui.pc == PcState.FREECAM_MISSING) && !ui.calibrating
     val hint = note.takeUnless { offer && ui.note == Note.FREECAM_FIRST }
     val shown = hint ?: text ?: return
-    Column(Modifier.align(Alignment.TopCenter).safeTop().padding(top = TopBar + 54.dp, start = 24.dp, end = 24.dp).widthIn(max = 340.dp)
+    Column(Modifier.align(Alignment.TopCenter).safeTop().padding(top = TopBar + if (CamViewModel.WALKING) 54.dp else 10.dp, start = 24.dp, end = 24.dp).widthIn(max = 340.dp)
         .clip(RoundedCornerShape(18.dp)).background(Color(0xCC1C1C1E)).padding(horizontal = 18.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         if (hint == null && connected && ui.pc == PcState.FREECAM_CHECKING) Label(stringResource(R.string.processing), Modifier.padding(bottom = 4.dp), Look.Amber, 15.sp, FontWeight.SemiBold)
@@ -489,12 +489,12 @@ fun DeviceScan(device: Device, walk: Walk, wait: Boolean, onDone: () -> Unit) {
         Column(Modifier.widthIn(max = 360.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Look.Raised).padding(vertical = 6.dp)) {
             Found("Gyro", stringResource(if (device.gyro) R.string.scan_gyro else R.string.scan_no_gyro), device.gyro)
             Found("Tilt Sensor", stringResource(if (device.tilt) R.string.scan_tilt else R.string.scan_no_tilt), device.tilt)
-            Found("ARCore", stringResource(when (walk) { Walk.CHECKING -> R.string.scan_asking; Walk.UNSUPPORTED -> R.string.scan_no_arcore; Walk.INSTALL -> R.string.scan_arcore_install; else -> R.string.scan_arcore }), if (known) walk > Walk.UNSUPPORTED else null)
-            Found("Depth Camera (ToF)", stringResource(if (device.depth) R.string.scan_depth else R.string.scan_no_depth), if (device.depth) true else null)
+            if (CamViewModel.WALKING) Found("ARCore", stringResource(when (walk) { Walk.CHECKING -> R.string.scan_asking; Walk.UNSUPPORTED -> R.string.scan_no_arcore; Walk.INSTALL -> R.string.scan_arcore_install; else -> R.string.scan_arcore }), if (known) walk > Walk.UNSUPPORTED else null)
+            if (CamViewModel.WALKING) Found("Depth Camera (ToF)", stringResource(if (device.depth) R.string.scan_depth else R.string.scan_no_depth), if (device.depth) true else null)
         }
         Column(Modifier.padding(top = 14.dp).widthIn(max = 360.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Look.Raised).padding(vertical = 6.dp)) {
             Found("Joystick", stringResource(R.string.scan_joystick), true)
-            Found("AR Walk", stringResource(when (walk) { Walk.CHECKING -> R.string.scan_asking; Walk.UNSUPPORTED -> R.string.scan_walk_locked; Walk.INSTALL -> R.string.scan_walk_install; else -> R.string.scan_walk }), if (known) walk > Walk.UNSUPPORTED else null)
+            if (CamViewModel.WALKING) Found("AR Walk", stringResource(when (walk) { Walk.CHECKING -> R.string.scan_asking; Walk.UNSUPPORTED -> R.string.scan_walk_locked; Walk.INSTALL -> R.string.scan_walk_install; else -> R.string.scan_walk }), if (known) walk > Walk.UNSUPPORTED else null)
         }
         if (wait) Box(Modifier.padding(top = 14.dp).alpha(if (known) 1f else 0.35f)) { Pill(stringResource(R.string.scan_continue)) { if (known) onDone() } }
     }

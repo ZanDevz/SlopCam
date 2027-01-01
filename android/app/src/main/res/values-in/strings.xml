@@ -3,7 +3,7 @@
     <string name="pair_title">Buka SlopCam di PC, lalu pindai kodenya</string>
     <string name="pair_hint">HP dan PC harus di WiFi yang sama</string>
     <string name="pair_wrong">Itu kode QR lain. Pindai kode di jendela SlopCam di PC-mu.</string>
-    <string name="pair_permission">Kamera dipakai untuk membaca kode di layar PC, dan saat AR Walk menyala untuk mengetahui posisi HP di ruangan. Gambarnya tidak pernah keluar dari HP-mu.</string>
+    <string name="pair_permission">Kamera hanya dipakai untuk membaca kode di layar PC. Gambarnya tidak pernah keluar dari HP-mu.</string>
     <string name="pair_allow">Izinkan kamera</string>
     <string name="msg_connecting">Menyambung ke %1$s…</string>
     <string name="msg_unreachable">%1$s tidak terjangkau. Pastikan SlopCam terbuka di sana dan keduanya di WiFi yang sama.</string>

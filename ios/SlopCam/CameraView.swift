@@ -38,7 +38,7 @@ struct CameraView: View {
 
             VStack(spacing: 0) {
                 TopBar(model: model) { settingsOpen = true }.frame(height: topBar)
-                ControlModes(model: model)
+                if CamModel.walkOffered { ControlModes(model: model) }
                 Message(model: model).padding(.top, 10)
                 Spacer(minLength: 0)
                 if ready { flying }
@@ -242,12 +242,14 @@ struct DeviceScanView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     found("Gyro", model.hasGyro ? "scan_gyro" : "scan_no_gyro", model.hasGyro)
                     found("Tilt Sensor", model.hasTilt ? "scan_tilt" : "scan_no_tilt", model.hasTilt)
-                    found("ARKit", walks ? "scan_arcore" : "scan_no_arcore", walks)
-                    found("LiDAR", WalkTracker.hasLidar ? "scan_lidar" : "scan_no_depth", WalkTracker.hasLidar ? true : nil)
+                    if CamModel.walkOffered {
+                        found("ARKit", walks ? "scan_arcore" : "scan_no_arcore", walks)
+                        found("LiDAR", WalkTracker.hasLidar ? "scan_lidar" : "scan_no_depth", WalkTracker.hasLidar ? true : nil)
+                    }
                 }.card()
                 VStack(alignment: .leading, spacing: 16) {
                     found("Joystick", "scan_joystick", true)
-                    found("AR Walk", walks ? "scan_walk" : "scan_walk_locked", walks)
+                    if CamModel.walkOffered { found("AR Walk", walks ? "scan_walk" : "scan_walk_locked", walks) }
                 }.card()
                 if !model.checkedBefore {
                     Button { model.checked() } label: {

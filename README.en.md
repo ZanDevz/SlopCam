@@ -4,22 +4,21 @@
 
 [Bahasa Indonesia](README.md)
 
-| Before freecam | Live | AR Walk | Photo and filters | Effects |
-| --- | --- | --- | --- | --- |
-| ![](docs/images/freecam.png) | ![](docs/images/live.png) | ![](docs/images/arwalk.png) | ![](docs/images/photo.png) | ![](docs/images/effects.png) |
+| Before freecam | Live | Photo and filters | Effects |
+| --- | --- | --- | --- |
+| ![](docs/images/freecam.png) | ![](docs/images/live.png) | ![](docs/images/photo.png) | ![](docs/images/effects.png) |
 
 *The Android app. The picture inside comes from this project's own sample game. See also [finding the freecam](docs/images/scan.png), the [square](docs/images/square.png) and [horizontal](docs/images/horizontal.png) shapes and the [settings](docs/images/settings.png).*
 
 - Real apps on the PC and the phone, no browser and no HTTPS
 - **Scans first**: SlopCam tries the keys that games use (Shift+P, Shift+Z, Shift+X and more) and finds out whether the freecam can tilt and fly faster. Switched it on yourself? Say so, and SlopCam checks by nudging the camera a little
 - The controls unlock only once freecam is on, so your cursor and player never move by themselves
-- **Two modes, chosen above the picture.** **Joystick**: fly with the joystick, look around with the gyro. **AR Walk**: crouch or stand on tiptoe with the phone and the camera in the game goes down and up just as far, turning exactly as far as the phone. The joystick does the walking. **Height** (0.5× to 3×) sets how far up and down it goes. Android uses ARCore, the iPhone ARKit, with LiDAR where it has one. The pictures of the phone's camera never leave the phone
 - **One joystick** for going far; you look around with the phone itself. With the gyro off a second joystick turns the camera
 - **Gyro**: an upright phone looks straight ahead, like a real camera. **Gyro On/Off** is at the top. Everything works without a gyro too
 - **Tilt**: lean the phone and the game's camera leans with it, even upside down. Where a game's freecam cannot, SlopCam leans the picture
 - **Center**: straight and level at once
 - **Stabilizer**: a trembling hand does not show
-- **Slow**: flying, turning with the joystick, crouching and standing on tiptoe all become slow. You set both speeds
+- **Slow**: flying, and turning with the joystick become slow. You set both speeds
 - **Photos** with nine filters: Vivid, Dramatic, Mono, Silvertone, Noir and more, sent to the phone's gallery
 - Smooth zoom from .5× to 5×: tap a lens, slide the zoom wheel or pinch. Zooming with the PC mouse shows on the phone too
 - **Ultra** under Live Quality and Photo Quality is as sharp as the PC draws the game: while the freecam is on, the Roblox window becomes upright and as tall as the screen, and gets its own size back afterwards
@@ -38,7 +37,7 @@ When freecam comes on, the camera looks at the ground for about a second and ris
 | Android app (10+) | Its connection and motion code has steered Roblox's own freecam in Roblox Studio: 55 fps, with the camera following the movement. By simulation it is now about 0.17 s behind, which keeps it smooth when the game's frame rate varies. It is most exact with Roblox's Maximum Frame Rate set to 60. On one physical phone (Android 16, 2.4 GHz Wi-Fi) the picture ran at about 52 fps without a crash. **Photos have not been confirmed to reach a physical phone's gallery yet.** |
 | iPhone app (iOS 16+) | Built by GitHub, and its tests pass in the simulator. It has **never been tried on a real iPhone**. Get it from [Releases](https://github.com/ZanDevz/SlopCam/releases). |
 
-AR Walk, Center and the camera's direction have been tested with Roblox's newest freecam in Roblox Studio, with a simulated phone. In simulations the camera goes up and down as far as the phone, give or take a few centimetres. In a freecam where Shift does not slow it down, the smallest step is about 30 cm at 60 fps, so a slight tiptoe may not show. Following an object (Track) is put away for now; see [docs/ARSIP-TRACK.md](docs/ARSIP-TRACK.md).
+Center and the camera's direction have been tested with Roblox's newest freecam in Roblox Studio, with a simulated phone. Two features are put away for now: following an object ([Track](docs/ARSIP-TRACK.md)) and crouching with the phone ([AR Walk](docs/ARSIP-AR-WALK.md)).
 
 AMD and Intel encoders and other people's games have not been tested. Please open an issue if something is wrong.
 

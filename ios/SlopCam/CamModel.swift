@@ -74,7 +74,7 @@ final class CamModel: ObservableObject {
     @Published private(set) var tracking = Tracking.off
     @Published private(set) var mark: Mark?
     @Published private(set) var gyroOn = false
-    @Published private(set) var walk = WalkTracker.isSupported ? Walk.off : .unsupported
+    @Published private(set) var walk = CamModel.walkOffered && WalkTracker.isSupported ? Walk.off : .unsupported
     /// The app works in one of two ways: the phone walks through the game, or the joysticks fly.
     @Published private(set) var walkMode = false
     /// True when the app was just opened: it first shows what this phone can do. Later on that goes away by itself.
@@ -101,6 +101,8 @@ final class CamModel: ObservableObject {
     static let fastest = 4.0
     /// Following an object is put away until it holds on to it in every game; see docs/ARSIP-TRACK.md.
     static let trackingOffered = false
+    /// AR Walk is put away, too; see docs/ARSIP-AR-WALK.md.
+    static let walkOffered = false
     let motion = MotionEngine()
     private(set) lazy var player = VideoPlayer { [weak self] in Task { @MainActor in self?.client?.needKey() } }
     let input = ControlInput(), pose = PoseBox()

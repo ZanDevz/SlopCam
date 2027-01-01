@@ -3,7 +3,7 @@
     <string name="pair_title">Open SlopCam on your PC and scan its code</string>
     <string name="pair_hint">Phone and PC must be on the same Wi-Fi</string>
     <string name="pair_wrong">That is a different QR code. Scan the one in the SlopCam window on your PC.</string>
-    <string name="pair_permission">The camera reads the code on your PC screen, and with AR Walk it sees where your phone is in the room. Its pictures never leave your phone.</string>
+    <string name="pair_permission">The camera only reads the code on your PC screen. Its pictures never leave your phone.</string>
     <string name="pair_allow">Allow camera</string>
     <string name="msg_connecting">Connecting to %1$s…</string>
     <string name="msg_unreachable">Cannot reach %1$s. Check that SlopCam is open there and both are on the same Wi-Fi.</string>
