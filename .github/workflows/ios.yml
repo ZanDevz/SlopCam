@@ -9,6 +9,10 @@ on:
   workflow_dispatch:
   workflow_call: # release.yml builds the same
 
+concurrency: # a newer push makes the older build pointless
+  group: ios-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -19,19 +23,24 @@ jobs:
     defaults:
       run:
         working-directory: ios
+        shell: bash # stops when anything before a pipe fails
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen && xcodegen
       - name: Test
         run: |
           phone=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone[^(]*\([0-9A-F-]{36}\)' | grep -oE '[0-9A-F-]{36}')
-          xcodebuild test -project SlopCam.xcodeproj -scheme SlopCam -destination "id=$phone" CODE_SIGNING_ALLOWED=NO
+          xcodebuild test -project SlopCam.xcodeproj -scheme SlopCam -destination "id=$phone" CODE_SIGNING_ALLOWED=NO 2>&1 | tee test.log
       - name: Build
         run: |
-          xcodebuild build -project SlopCam.xcodeproj -scheme SlopCam -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+          xcodebuild build -project SlopCam.xcodeproj -scheme SlopCam -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/SlopCam.app Payload/
           zip -qry SlopCam-unsigned.ipa Payload
+      - name: What went wrong
+        if: failure()
+        run: |
+          cat test.log build.log 2>/dev/null | grep -E "error:|Testing failed|Assertion" | sed "s#$PWD/##" | sort -u | head -60 | awk '{ printf "%s%%0A", $0 }' | sed 's/^/::error::/'
       - uses: actions/upload-artifact@v4
         with:
           name: SlopCam-iOS-unsigned
