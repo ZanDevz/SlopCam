@@ -53,6 +53,7 @@ public sealed class FollowControl
         double side = Math.Atan2(x, Math.Max(ahead, 0.15)) * 180 / Math.PI, height = Math.Atan2(up, Math.Sqrt(x * x + ahead * ahead)) * 180 / Math.PI;
         bool first = _time - _seenAt > 0.5; // or out of sight for so long that it may be anywhere: then the camera swings there as softly as at first
         _late.See(at, side, height - tilt, first, _yaw.CameraAt, _pitch.CameraAt);
+        if (Trace.On) Trace.Write($"see {at:0.0000} {side:0.000} {height - tilt:0.000} sent {_yaw.Sent:0.000} {_pitch.Sent:0.000} goal {Yaw:0.000} {Pitch:0.000} now {_time:0.0000}{(first ? " first" : "")}");
         at -= _late.Seconds;
         // Counted in what the mouse has to do for it.
         _yaw.See(side / _late.Turns, at, first);
@@ -75,36 +76,15 @@ public sealed class FollowControl
     sealed class Axis(double start, double rolls)
     {
         const double Trust = 0.24; // how much one picture counts against those before
-        const double Memory = Lateness.Window + Lateness.Most + 0.4;
-        readonly List<(double At, double Angle)> _was = [];
-        double _sent = start, _camera = start, _speed; // what the mouse asked for, and what the camera made of it
+        readonly CameraPath _camera = new(start);
         double _thing = start, _pace, _thingAt, _off;  // where the thing is and how fast it moves
         public double Goal { get; private set; } = start;
+        public double Sent => _camera.Sent;
 
-        public void Turn(double by, double dt, double lag, double now)
-        {
-            _sent += by;
-            if (lag < 0.02) _camera = _sent;
-            else
-            {
-                double w = 2 / lag, off = _camera - _sent, k = _speed + w * off, decay = Math.Exp(-w * dt);
-                _camera = _sent + (off + k * dt) * decay;
-                _speed = (_speed - w * k * dt) * decay;
-            }
-            _was.Add((now, _camera));
-            if (_was[0].At < now - 2 * Memory) _was.RemoveRange(0, _was.FindIndex(w => w.At >= now - Memory));
-        }
+        public void Turn(double by, double dt, double lag, double now) => _camera.Turn(by, dt, lag, now);
 
         /// <summary>Where the camera looked at that time, as far as the mouse tells.</summary>
-        public double CameraAt(double t)
-        {
-            int low = 0, high = _was.Count; // the first one that is not before
-            while (low < high) { int mid = (low + high) / 2; if (_was[mid].At < t) low = mid + 1; else high = mid; }
-            if (low == _was.Count) return _camera;
-            if (low == 0) return _was[0].Angle;
-            var (before, after) = (_was[low - 1], _was[low]);
-            return before.Angle + (after.Angle - before.Angle) * (t - before.At) / Math.Max(1e-6, after.At - before.At);
-        }
+        public double CameraAt(double t) => _camera.At(t);
 
         public void See(double beside, double at, bool first)
         {

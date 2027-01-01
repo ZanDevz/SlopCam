@@ -11,7 +11,8 @@ namespace SlopCam.Core;
 /// </summary>
 public sealed class FrameMeter(GameWindow game)
 {
-    const int Side = 32;
+    const int W = ViewTurn.FullW, H = ViewTurn.FullH;
+    const double Apart = 0.03; // seconds between the pictures that are compared
     const double Settling = 0.15; // the freecam starts gently; the first pictures of a movement may look the same
     readonly Queue<double> _seen = new();
     readonly Stopwatch _clock = Stopwatch.StartNew();
@@ -19,6 +20,13 @@ public sealed class FrameMeter(GameWindow game)
 
     /// <summary>Pictures per second just now. Stays at the last known value while nothing can be measured.</summary>
     public double Rate => Volatile.Read(ref _rate);
+
+    /// <summary>
+    /// Two pictures of the moving view, for finding out how far the camera turned in between: how long ago the second one was
+    /// made, the seconds between them, and whether the first one is the second one of the time before. Null: nobody wants them now.
+    /// </summary>
+    public Action<ViewTurn.Grey, ViewTurn.Grey, double, double, bool>? Compare { get; set; }
+    public Func<bool>? Wanted { get; set; }
 
     /// <summary>Above 60 the game's speed varies more and is harder to measure, so the camera follows less exactly.</summary>
     public bool TooFast => Rate > 75;
@@ -45,22 +53,38 @@ public sealed class FrameMeter(GameWindow game)
     async Task CountAsync(string ffmpeg, nint window, CancellationToken ct)
     {
         using var p = Process.Start(new ProcessStartInfo(ffmpeg,
-            $"-hide_banner -loglevel quiet -nostdin -filter_complex \"gfxcapture=hwnd={(ulong)window}:width={Side}:height={Side}:resize_mode=scale:max_framerate=500:capture_cursor=0,hwdownload,format=bgra\" -fps_mode passthrough -f rawvideo -flush_packets 1 -")
+            $"-hide_banner -loglevel quiet -nostdin -filter_complex \"gfxcapture=hwnd={(ulong)window}:width={W}:height={H}:resize_mode=scale:max_framerate=500:capture_cursor=0,hwdownload,format=bgra\" -fps_mode passthrough -f rawvideo -flush_packets 1 -")
             { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true }) ?? throw new InvalidOperationException("ffmpeg did not start");
         try
         {
             _seen.Clear();
-            byte[] picture = new byte[Side * Side * 4], last = new byte[Side * Side * 4];
+            byte[] picture = new byte[W * H * 4], last = new byte[W * H * 4];
+            (double At, ViewTurn.Grey Picture)? shown = null;
+            bool joined = false;
+            Task comparing = Task.CompletedTask;
             double still = _clock.Elapsed.TotalSeconds;
             while (game.Handle == window)
             {
                 try { await p.StandardOutput.BaseStream.ReadExactlyAsync(picture, ct); }
                 catch (EndOfStreamException) { return; }
                 double now = _clock.Elapsed.TotalSeconds;
-                if (!_moving) { still = now; _seen.Clear(); }
+                if (!_moving) { still = now; _seen.Clear(); shown = null; }
                 bool repeated = picture.AsSpan().SequenceEqual(last);
                 (picture, last) = (last, picture);
-                if (repeated || now - still < Settling) continue;
+                if (repeated) continue;
+                if (_moving && Compare is { } compare && comparing.IsCompleted && !(shown?.At > now - Apart) && Wanted?.Invoke() != false)
+                {
+                    var grey = new ViewTurn.Grey(last);
+                    if (shown is { } before && now - before.At < 0.12)
+                    {
+                        bool on = joined;
+                        comparing = Task.Run(() => compare(before.Picture, grey, _clock.Elapsed.TotalSeconds - now, now - before.At, on), CancellationToken.None);
+                        joined = true;
+                    }
+                    else joined = false;
+                    shown = (now, grey);
+                }
+                if (now - still < Settling) continue;
                 _seen.Enqueue(now);
                 while (_seen.Peek() < now - 1) _seen.Dequeue();
                 if (RateOf([.. _seen]) is { } rate) Volatile.Write(ref _rate, rate);

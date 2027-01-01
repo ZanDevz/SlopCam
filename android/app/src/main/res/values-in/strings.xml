@@ -13,6 +13,7 @@
     <string name="msg_failed">Gambar gagal dimulai. Penyebabnya tertulis di jendela SlopCam di %1$s.</string>
     <string name="msg_not_focused">Klik jendela Roblox di PC untuk mulai mengendalikan</string>
     <string name="msg_input_off">Kendali kamera dimatikan di jendela SlopCam di PC</string>
+    <string name="open_gallery">Buka di galeri</string>
     <string name="scan_again">Pindai ulang</string>
     <string name="note_saved">Tersimpan di galeri</string>
     <string name="note_save_failed">Gagal menyimpan. Periksa sisa memori HP.</string>

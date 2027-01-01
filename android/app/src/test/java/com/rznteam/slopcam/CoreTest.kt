@@ -382,6 +382,18 @@ class CoreTest {
         assertTrue("biggest step was $biggest", biggest < 10f)
     }
 
+    @Test fun joystickTurnsEvenlyAndAtOnceWhateverTheStabilizer() {
+        fun way(strength: Float): List<Float> { val m = MotionEngine().apply { stabilizer = strength; stickX = 0.5f }; return List(120) { m.step(1 / 120.0, 0f).yaw } }
+        val free = way(0f); val steady = way(1f)
+        for (i in free.indices) assertEquals("after ${i / 120f} s", free[i], steady[i], 0.05f)
+        assertTrue("full speed within 0.3 s", (free[40] - free[36]) > (free[119] - free[115]) * 0.95f)
+    }
+
+    @Test fun centerCountsAsANewStart() {
+        val m = MotionEngine(); val before = m.step(1 / 120.0, 0f).landings
+        m.center(); assertEquals(before + 1, m.step(1 / 120.0, 0f).landings)
+    }
+
     @Test fun stabilizerRemovesTremorButKeepsTheMove() {
         fun wobble(strength: Float): Float {
             val m = MotionEngine().apply { stabilizer = strength }
@@ -405,7 +417,7 @@ class CoreTest {
             }
             return path.drop(480).zipWithNext { a, b -> maxOf(abs(a.yaw - b.yaw), abs(a.pitch - b.pitch)) * 120 }.average().toFloat()
         }
-        assertTrue("the view wobbles at ${trembles(0.6f)} instead of ${trembles(0f)} degrees a second", trembles(0.6f) < trembles(0f) * 0.2f)
+        assertTrue("the view wobbles at ${trembles(0.6f)} instead of ${trembles(0f)} degrees a second", trembles(0.6f) < trembles(0f) * 0.32f) // more would hold back slow pans, which then leap
         val m = MotionEngine().apply { stabilizer = 1f }
         m.drag(45f, 0f); m.release(0f, 0f)
         assertEquals(45f, m.settle(8.0).yaw, 0.1f)

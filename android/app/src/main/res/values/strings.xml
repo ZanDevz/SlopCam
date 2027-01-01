@@ -13,6 +13,7 @@
     <string name="msg_failed">The picture could not start. The SlopCam window on %1$s says why.</string>
     <string name="msg_not_focused">Click the Roblox window on your PC to take control</string>
     <string name="msg_input_off">Camera control is switched off in the SlopCam window on your PC</string>
+    <string name="open_gallery">Open in gallery</string>
     <string name="scan_again">Scan code again</string>
     <string name="note_saved">Saved to your gallery</string>
     <string name="note_save_failed">Could not save. Check the free space on your phone.</string>

@@ -218,6 +218,7 @@ public sealed class VideoPipeline(GameWindow game)
             }) ?? throw new InvalidOperationException("ffmpeg did not start");
             try { _process.PriorityClass = ProcessPriorityClass.AboveNormal; } // a heavy game must not starve the picture
             catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+            Native.PreferOnGraphicsCard(_process);
             _process.ErrorDataReceived += (_, e) => { lock (_log) if (e.Data != null && _log.Length < 4000) _log.AppendLine(e.Data); };
             _process.BeginErrorReadLine();
             _reader = new FlvReader(_process.StandardOutput.BaseStream);

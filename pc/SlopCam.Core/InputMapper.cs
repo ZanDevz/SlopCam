@@ -37,9 +37,23 @@ public sealed class InputMapper(IInputSink sink)
     public double Fps
     {
         get => _fps;
-        set { if (value != _fps) _pitch.Remeasured(Tuning.EffortAt(_fps) / Tuning.EffortAt(value)); _fps = value; }
+        set
+        {
+            if (value == _fps) return;
+            double before = Effort;
+            _fps = value;
+            _pitch.Remeasured(before / Effort);
+        }
     }
     double _fps = Tuning.UsualFps;
+    /// <summary>
+    /// How far the game really turns for what should turn it by one degree. A game that draws more pictures than the screen
+    /// shows cannot be counted, and turns half as far or less. Where it can be counted, that is no longer so.
+    /// </summary>
+    public double Turns => Tuning.PerPicture ? Math.Pow(_turns, Math.Clamp((_fps - 70) / 20, 0, 1)) : 1;
+    double _turns = 1;
+    /// <summary>How much more the mouse and its wheel have to do than at the usual frame rate.</summary>
+    double Effort => Tuning.EffortAt(_fps) / Turns;
 
     readonly HashSet<Key> _down = [];
     readonly SigmaDelta _x = new(), _y = new(), _z = new();
@@ -93,7 +107,7 @@ public sealed class InputMapper(IInputSink sink)
     /// <summary>Somebody turned the wheel of the PC's own mouse. The game zoomed by itself, so only take note of it.</summary>
     public void WheelTurned(int units)
     {
-        double perUnit = Tuning.FovPerNotch / 120 / Tuning.EffortAt(Fps), before = Tuning.ZoomOf(_zoomed);
+        double perUnit = Tuning.FovPerNotch / 120 / WheelEffort, before = Tuning.ZoomOf(_zoomed);
         _zoomed = Math.Clamp(_zoomed + units * perUnit, Tuning.Effort(120), Tuning.Effort(1));
         _zoomShift += Tuning.ZoomOf(_zoomed) - before;
     }
@@ -108,9 +122,12 @@ public sealed class InputMapper(IInputSink sink)
     {
         if (!_hasBaseline || next.Epoch != _now.Epoch)
         {
+            bool known = _hasBaseline;
             _now = next;
             _hasBaseline = true;
-            _pitch.Swing();
+            // "Center" starts to count anew. That must end at the horizon even if the camera is not where it is believed to
+            // be, so it goes by way of the ground, the one place that is certain.
+            if (known && _left is null) _pitch.Forget(); else _pitch.Swing();
             _left = null;
             // The next packet scrolls to where the phone is, also when it zoomed while the connection was gone.
             if (WantsRight(next)) SetRight(true);
@@ -126,7 +143,7 @@ public sealed class InputMapper(IInputSink sink)
         float yaw = next.Yaw - last.Yaw;
         if (_follow is null && Math.Abs(yaw) <= MaxStepDegrees) TurnBy(yaw);
 
-        double perUnit = Tuning.FovPerNotch / 120 / Tuning.EffortAt(Fps);
+        double perUnit = Tuning.FovPerNotch / 120 / WheelEffort;
         int wheel = (int)Math.Clamp(Math.Round((Tuning.Effort(Tuning.FovAt(Zoom(next))) - _zoomed) / perUnit), -MaxWheelPerPacket, MaxWheelPerPacket);
         if (wheel != 0) { _zoomed += wheel * perUnit; _travelled += Math.Abs(wheel * perUnit); }
         if (next.Zoom + _zoomShift < -0.99 && _travelled > 1 && Math.Abs(Tuning.Effort(120) - _zoomed) < 2 * perUnit + 0.5)
@@ -137,7 +154,8 @@ public sealed class InputMapper(IInputSink sink)
         if (wheel != 0) sink.Wheel(wheel);
     }
 
-    double CountsPerDegree => Tuning.CountsPerDegree * Tuning.EffortAt(Fps) * Tuning.Slowdown(Fov);
+    double WheelEffort => Tuning.PerPicture ? Effort : Tuning.EffortAt(_fps); // the wheel counts per picture or not at all
+    double CountsPerDegree => Tuning.CountsPerDegree * Effort * Tuning.Slowdown(Fov);
     /// <summary>The field of view the game should have now, in degrees from top to bottom.</summary>
     public double Fov => Tuning.FovAt(Zoom(_now));
 
@@ -160,6 +178,7 @@ public sealed class InputMapper(IInputSink sink)
     public bool Follow()
     {
         if (!_hasBaseline || !_pitch.Known) return false;
+        if (_follow is null) Trace.Write($"follow with {Tuning}, fps {Fps:0.0}, turns {Turns:0.00}, fov {Fov:0.0}, counts {CountsPerDegree:0.000}");
         _follow ??= new(_now.Yaw, _now.Pitch, Tuning.LagSeconds, Late);
         Looks = (_follow.Yaw, _follow.Pitch);
         return true;
@@ -177,6 +196,50 @@ public sealed class InputMapper(IInputSink sink)
     {
         if (_follow is { } f) (Looks, _left) = ((f.Yaw, f.Pitch), f.Pitch);
         _follow = null;
+        Settle();
+    }
+
+    // How far the game really turns, seen from its pictures while the phone turns it.
+
+    CameraPath _yawWas = new(0), _pitchWas = new(0);
+    double _clock, _sawYaw, _sawPitch, _flewAt = double.NegativeInfinity;
+    bool _gap = true;
+    /// <summary>Whether it is worth looking: later on only where the game cannot be counted.</summary>
+    public bool WantsTurns => _follow is null && Tuning.PerPicture && _fps > 70;
+
+    /// <summary>The game's picture shows that the camera turned by so much since the last call.</summary>
+    /// <param name="age">How long ago the game drew the newer picture, in seconds.</param>
+    /// <param name="turn">Null if the pictures did not tell.</param>
+    /// <param name="joined">Whether the older picture is the newer one of the last call.</param>
+    public void Turned((double Yaw, double Pitch)? turn, double age, bool joined)
+    {
+        bool first = !joined || _gap;
+        _gap = true;
+        // Flying moves the things in the picture, too, and following measures by itself.
+        if (!_hasBaseline || !WantsTurns || !_pitch.Known || _clock - _flewAt < 0.8 || turn is not var (yaw, pitch)) return;
+        _gap = false;
+        double at = _clock - age;
+        double a = Leans * Math.PI / 180;
+        _sawYaw += (yaw * Math.Cos(a) + pitch * Math.Sin(a)) / Math.Max(0.2, Math.Cos(_pitch.Looks * Math.PI / 180)); // near the poles a turn hardly shows
+        _sawPitch += pitch * Math.Cos(a) - yaw * Math.Sin(a);
+        int before = Late.Measured;
+        // Something that stands still moves the other way in the picture.
+        Late.See(at, -_sawYaw, -_sawPitch, first, _yawWas.At, _pitchWas.At);
+        if (Late.Measured > before && ++_sure >= 2) Settle();
+    }
+    int _sure;
+
+    /// <summary>Makes up for what was found.</summary>
+    void Settle()
+    {
+        _sure = 0;
+        double more = Late.Turns;
+        if (more == 1) return;
+        double old = Turns;
+        _turns = Math.Clamp(_turns * more, 0.25, 1.3); // pictures can be missed, but hardly ever be seen that are not there
+        Late.Settle();
+        _pitch.WasWrong(Turns / old);
+        Trace.Write($"the game turns {more:0.00} times as far, so {Turns:0.00} in all at {_fps:0} fps");
     }
 
     /// <summary>Moves the mouse towards where the phone points.</summary>
@@ -199,6 +262,10 @@ public sealed class InputMapper(IInputSink sink)
         if (dx != 0 || dy != 0) sink.MoveMouse(dx, dy);
         _pitch.Moved(-dy / counts / PitchRatio, dt, Tuning.LagSeconds);
         _follow?.Moved(dx / counts, -dy / counts / PitchRatio, dt);
+        _clock += dt;
+        _yawWas.Turn(dx / counts, dt, Tuning.LagSeconds, _clock);
+        _pitchWas.Turn(-dy / counts / PitchRatio, dt, Tuning.LagSeconds, _clock);
+        if (_down.Count > 0) _flewAt = _clock;
         if (_traits.Tilts) _roll.Step(_now.Roll, _traits.TiltRate / Tuning.Slowdown(Fov), _traits.Level, Tuning.LagSeconds, Fps, dt);
         // Letting go any earlier would cut off the last bit of the movement.
         if (_rightDown && !WantsRight(_now) && !_pitch.Swinging && _turn.Settled && _tilt.Settled) SetRight(false);
@@ -211,7 +278,7 @@ public sealed class InputMapper(IInputSink sink)
         bool moving = Math.Abs(_now.MoveX) + Math.Abs(_now.MoveY) + Math.Abs(_now.MoveZ) > 0.06;
         if (_traits.Faster)
         {
-            double wanted = Math.Max(1, speed), left = wanted - _flies, step = ArrowGain * TickInterval.TotalSeconds;
+            double wanted = speed < 1 ? _flies : speed, left = wanted - _flies, step = ArrowGain * TickInterval.TotalSeconds;
             int way = Math.Abs(left) < step * 0.6 ? 0 : Math.Sign(left);
             _flies = Math.Clamp(_flies + way * step, 0.01, 4);
             Axis(way, Key.Up, Key.Down);
@@ -242,7 +309,7 @@ public sealed class InputMapper(IInputSink sink)
     }
 
     /// <summary>The freecam was just switched on, at the normal field of view.</summary>
-    public void FreshFreecam() { ReleaseAll(); (_roll, _zoomed, _zoomShift, _travelled, _flies) = (new(sink.Key), 0, 0, 10, 1); ForgetPitch(); }
+    public void FreshFreecam() { ReleaseAll(); (_roll, _zoomed, _zoomShift, _travelled, _flies) = (new(sink.Key), 0, 0, 10, 1); ForgetPitch(); (_turns, _sure) = (1, 0); }
     /// <summary>Look at the ground once more before the phone goes on, because nobody knows any longer where the camera looks.</summary>
     public void ForgetPitch() => _pitch.Forget();
 

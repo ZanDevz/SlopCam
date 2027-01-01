@@ -59,7 +59,7 @@ final class CamModel: ObservableObject {
     @Published private(set) var aspect: CGFloat = 9.0 / 16
     @Published private(set) var filmed: CGFloat = 9.0 / 16
     /// Flies slowly, like Shift in the freecam. Turning is as quick as ever.
-    @Published var slow = false { didSet { setPace() } }
+    @Published var slow = false { didSet { applySettings() } }
     @Published private(set) var scan = Scan()
     @Published private(set) var traits = Traits() { didSet { if traits != oldValue { motion.set(leansItself: traits.tilts); setPace() } } }
     /// The colours of the next photo.
@@ -84,6 +84,8 @@ final class CamModel: ObservableObject {
     @Published var settings: Settings { didSet { settingsChanged(from: oldValue) } }
 
     static let fastest = 4.0
+    /// Following an object is put away until it holds on to it in every game; see docs/ARSIP-TRACK.md.
+    static let trackingOffered = false
     let motion = MotionEngine()
     private(set) lazy var player = VideoPlayer { [weak self] in Task { @MainActor in self?.client?.needKey() } }
     let input = ControlInput(), pose = PoseBox()
@@ -385,7 +387,7 @@ final class CamModel: ObservableObject {
     private func applySettings() {
         // Without a gyro, gravity alone is enough for tilting.
         motion.set(.init(gyroGain: settings.gyro, stabilizer: settings.steady ? settings.stabilizer : 0, shakeAmount: settings.shakeAmount,
-                         stickGain: settings.drag, followRoll: settings.tilt && hasTilt && (gyroOn || !hasGyro)))
+                         stickGain: settings.drag * (slow ? settings.slowSpeed.squareRoot() : 1), followRoll: settings.tilt && hasTilt && (gyroOn || !hasGyro)))
         setPace()
         let right = settings.holdRight
         input.update { $0.holdRight = right }

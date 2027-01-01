@@ -96,7 +96,7 @@ public sealed class CamServer : IAsyncDisposable
         const int sioUdpConnReset = -1744830452; // otherwise a phone that vanished breaks the next receive
         _udp.IOControl(sioUdpConnReset, [0], null);
 
-        Meter = new FrameMeter(game);
+        Meter = new FrameMeter(game) { Wanted = () => _mapper.WantsTurns, Compare = Compare };
         Freecam = new FreecamGate(game, _sink);
         Freecam.Changed += () =>
         {
@@ -485,6 +485,17 @@ public sealed class CamServer : IAsyncDisposable
         }
         catch (OperationCanceledException) { }
         finally { Native.timeEndPeriod(1); }
+    }
+
+    /// <summary>The game's view moved from one picture to the other: was that as far as the mouse should have turned it?</summary>
+    void Compare(ViewTurn.Grey before, ViewTurn.Grey after, double age, double since, bool joined)
+    {
+        if (_game.ClientArea() is not { } area) return;
+        double fov = _mapper.Fov;
+        var clock = Stopwatch.StartNew();
+        var turn = ViewTurn.Between(before, after, fov, (double)area.Width / Math.Max(1, area.Height));
+        lock (_inputGate)
+            if (Math.Abs(_mapper.Fov - fov) < 0.1) _mapper.Turned(turn, age + clock.Elapsed.TotalSeconds + Lateness.Copying, joined);
     }
 
     void Release() { lock (_inputGate) ReleaseLocked(); }

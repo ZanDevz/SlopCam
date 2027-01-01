@@ -237,6 +237,25 @@ public sealed class ClipStudio(VideoPipeline video, string folder) : IAsyncDispo
         finally { _gate.Release(); }
     }
 
+    /// <summary>
+    /// An upright piece of a game window is small, and a phone would stretch it until it looks soft. So it gets there large
+    /// already, by a finer method, and a little sharper, which also makes up for what turning it level took away.
+    /// </summary>
+    static string Finish(int w, int h)
+    {
+        double times = Math.Clamp(1440.0 / Math.Min(w, h), 1, 2);
+        return $"scale={(int)(w * times) & ~1}:{(int)(h * times) & ~1}:flags=lanczos,unsharp=5:5:0.7:5:5:0";
+    }
+
+    /// <summary>How much neighbouring points differ. Only for comparing pictures of the same view.</summary>
+    static double Sharpness(byte[] bgra, int w, int h)
+    {
+        long sum = 0;
+        for (int y = 2; y < h; y += 3)
+            for (int x = 2, i = (y * w + 2) * 4 + 1; x < w; x += 2, i += 8) { int across = bgra[i] - bgra[i - 4], down = bgra[i] - bgra[i - w * 4]; sum += across * across + down * down; }
+        return sum;
+    }
+
     /// <summary>Takes the picture that is on the screen this very moment, at the game's own resolution.</summary>
     public async Task<bool> PhotoAsync(GameWindow game, Look? look = null)
     {
@@ -245,9 +264,19 @@ public sealed class ClipStudio(VideoPipeline video, string folder) : IAsyncDispo
         if (area.Item3 <= 0) return false;
         var p = VideoPipeline.Picture.Of(source, video.Settings.Shape, int.MaxValue - 1, false, Room);
         int w = (area.Item3 - 2 * p.CropX) & ~1, h = (area.Item4 - 2 * p.CropY) & ~1;
-        if (ScreenPixels.Grab(area.Item1 + p.CropX, area.Item2 + p.CropY, w, h) is not { } pixels) return false;
-        Pose pose;
-        lock (_poseGate) pose = _pose;
+        // A moving game blurs some of its pictures more than others. Of a few in a row, the sharpest one is the photo.
+        byte[]? pixels = null;
+        Pose pose = default;
+        double best = -1;
+        for (int i = 0; i < 4; i++)
+        {
+            if (i > 0) await Task.Delay(18);
+            Pose then;
+            lock (_poseGate) then = _pose;
+            if (ScreenPixels.Grab(area.Item1 + p.CropX, area.Item2 + p.CropY, w, h) is not { } grabbed) continue;
+            if (Sharpness(grabbed, w, h) is var s && s > best * 1.03) (pixels, pose, best) = (grabbed, then, s);
+        }
+        if (pixels is null) return false;
         int shownW = Math.Min(w, p.ShownWidth), shownH = Math.Min(h, p.ShownHeight);
         var leaned = new byte[shownW * shownH * 4];
         Tilt.Draw(pixels, 0, w, h, leaned, 0, shownW, shownH, 4, pose, Tilt.Enlarge(shownW, shownH, w, h, pose));
@@ -256,7 +285,7 @@ public sealed class ClipStudio(VideoPipeline video, string folder) : IAsyncDispo
         try
         {
             using var jpeg = Process.Start(new ProcessStartInfo(ffmpeg,
-                $"-hide_banner -loglevel error -f rawvideo -pixel_format bgra -video_size {shownW}x{shownH} -i pipe:0 -frames:v 1 -q:v 2 -pix_fmt yuvj444p -f mjpeg -y \"{clip.Path}\"")
+                $"-hide_banner -loglevel error -f rawvideo -pixel_format bgra -video_size {shownW}x{shownH} -i pipe:0 -frames:v 1 -vf \"{Finish(shownW, shownH)}\" -q:v 2 -pix_fmt yuvj444p -f mjpeg -y \"{clip.Path}\"")
                 { RedirectStandardInput = true, UseShellExecute = false, CreateNoWindow = true })!;
             await jpeg.StandardInput.BaseStream.WriteAsync(leaned);
             jpeg.StandardInput.Close();

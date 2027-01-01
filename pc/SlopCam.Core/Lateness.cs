@@ -8,8 +8,10 @@ namespace SlopCam.Core;
 /// </summary>
 public sealed class Lateness
 {
+    public const double Copying = 0.03; // from the game's picture to our copy of it
     public const double Window = 1.3, Most = 0.4; // seconds
     const double Usual = 0.05, Apart = 0.01, Every = 0.1;
+    const double Least = 0.28; // what a game turns for each degree that it was meant to, at the least
     const int Ways = 3; // a steady way of its own: where it is, how fast, and how that changes
     readonly List<(double At, double X, double Y)> _seen = [];
     double _next;
@@ -18,9 +20,17 @@ public sealed class Lateness
     /// <summary>How much to add to the delay that is known anyway.</summary>
     public double Seconds { get; private set; } = Usual;
     /// <summary>How far the game's camera turns for each degree that the mouse was meant to turn it.</summary>
-    /// <remarks>A few percent are only the thing's own movement, so those stay out of it.</remarks>
-    public double Turns => _turns > 1 ? Math.Max(1, _turns - 0.12) : Math.Min(1, _turns + 0.12);
+    /// <remarks>
+    /// A game that draws more pictures than the screen can show turns only half as far or even less, because nobody can count
+    /// them; see <see cref="FrameMeter"/>. A few percent, though, are only the thing's own movement, so those stay out of it.
+    /// </remarks>
+    public double Turns
+    {
+        get { double way = Math.Log(_turns), far = Math.Abs(way); return Math.Exp(way * Math.Clamp((far - 0.1) / 0.15, 0, 1)); }
+    }
     double _turns = 1;
+    /// <summary>That was made up for, so from now on the game should turn as far as it is meant to.</summary>
+    public void Settle() { _turns = 1; _seen.Clear(); _next = 0; }
     /// <summary>How often it was measured, for diagnostics.</summary>
     public int Measured => _found;
 
@@ -29,7 +39,7 @@ public sealed class Lateness
     /// <param name="yaw">Where the camera looked at a time.</param>
     internal void See(double at, double x, double y, bool first, Func<double, double> yaw, Func<double, double> pitch)
     {
-        if (first) { _seen.Clear(); _next = at + 0.45; }
+        if (first || _seen.Count == 0) { _seen.Clear(); _next = at + 0.45; }
         _seen.Add((at, x, y));
         if (at < _next) return;
         _next = at + Every;
@@ -57,9 +67,8 @@ public sealed class Lateness
             double late = k * Apart;
             double[] a = Less(steady, i => yaw(_seen[i].At - late)), b = Less(steady, i => pitch(_seen[i].At - late));
             double turned = Dot(a, a) + Dot(b, b), share = turned < 1e-9 ? 0 : -(Dot(a, x) + Dot(b, y)) / turned;
-            // The game may turn a little more or less than believed, but not by much. A thing that the camera follows well moves
-            // with it, and looks like a camera that hardly turns; that says nothing.
-            share = turns[k] = Math.Clamp(share, 0.6, 1.6);
+            // A thing that the camera follows well moves with it, and looks like a camera that hardly turns; that says nothing.
+            share = turns[k] = Math.Clamp(share, Least, 1 / Least);
             left[k] = moved + 2 * share * (Dot(a, x) + Dot(b, y)) + share * share * turned;
         }
         int best = Array.IndexOf(left, left.Min());

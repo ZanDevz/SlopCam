@@ -21,11 +21,14 @@ public sealed class PitchKeeper
     double _at, _speed, _rest;
     double _down, _still; // degrees pushed towards the ground, and seconds since
     double _knownFor, _ease, _want, _pushed;
+    double _from = -End; // the end that it touched last; only since then can its place be wrong
     int _end; // 1 while pushing against the upper end, -1 against the lower
     bool _swing;
 
     /// <summary>Whether it is certain where the camera looks.</summary>
     public bool Known { get; private set; }
+    /// <summary>How far up the game's camera looks, as far as is known.</summary>
+    public double Looks => _at;
     /// <summary>Whether the camera still swings to where it should look.</summary>
     public bool Swinging => !Known || Math.Abs(_ease) > 0.1;
 
@@ -55,6 +58,7 @@ public sealed class PitchKeeper
             (_at, _rest, _knownFor) = (-End, _rest - _at - End, 0);
             Known = _swing = true;
             _end = 0;
+            _from = -End;
         }
         _knownFor += dt;
         double will = _rest + coming;
@@ -95,6 +99,7 @@ public sealed class PitchKeeper
         if (!Known) return;
         double over = _at - Math.Clamp(_at, -End, End); // the way that it could not go is lost
         _at -= over; _rest -= over;
+        if (over != 0) _from = Math.Sign(over) * End;
     }
 
     /// <summary>
@@ -105,6 +110,14 @@ public sealed class PitchKeeper
     {
         if (!Known) (_down, _at, _rest, _speed) = (_down * times, _at * times, _rest * times, _speed * times);
         else if (_knownFor < Measuring) (_at, _rest, _speed) = ((_at + End) * times - End, (_rest + End) * times - End, _speed * times);
+    }
+
+    /// <summary>The same, but it was so ever since the camera touched an end: then it is not where it was believed to be.</summary>
+    public void WasWrong(double times)
+    {
+        if (!Known) { Remeasured(times); return; }
+        (_at, _rest, _speed) = (_from + (_at - _from) * times, _from + (_rest - _from) * times, _speed * times);
+        if (_end == 0) _swing = true;
     }
 
     /// <summary>Somebody turned the camera with the PC's own mouse.</summary>

@@ -1,6 +1,7 @@
 package com.rznteam.slopcam
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -81,7 +82,6 @@ interface CamActions {
     fun toggleGyro()
     fun center()
     fun setShake(shake: Shake)
-    fun hit()
     fun toggleDolly()
     fun toggleFreecam()
     fun trustFreecam()
@@ -154,7 +154,7 @@ fun CameraScreen(ui: CamUi, act: CamActions, trayOpen: Boolean = false, wheelOpe
                             RoundButton(R.drawable.ic_filters, stringResource(R.string.filters), Modifier.padding(start = 1.dp), ui.look != PhotoLook.ORIGINAL) { looks = true }
                         } else Spacer(Modifier)
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            RoundButton(R.drawable.ic_track, stringResource(R.string.track), Modifier.alpha(dim), ui.tracking != Tracking.OFF, act::toggleTracking)
+                            if (CamViewModel.TRACKING) RoundButton(R.drawable.ic_track, stringResource(R.string.track), Modifier.alpha(dim), ui.tracking != Tracking.OFF, act::toggleTracking)
                             Lift(stringResource(R.string.rise), stringResource(R.string.sink), Modifier.alpha(dim), act::lift)
                         }
                     }
@@ -241,7 +241,6 @@ private fun Tray(ui: CamUi, act: CamActions) = Column(Modifier.padding(horizonta
     Row(Modifier.padding(top = 6.dp)) {
         val w = Modifier.weight(1f)
         if (ui.photoMode) Tool(R.drawable.ic_center, stringResource(R.string.center), w, onClick = act::center)
-        Tool(R.drawable.ic_hit, stringResource(R.string.hit), w, onClick = act::hit)
         Tool(R.drawable.ic_dolly, stringResource(R.string.dolly), w, ui.dolly, act::toggleDolly)
         Tool(R.drawable.ic_stabilizer, stringResource(R.string.stabilizer), w, ui.settings.steady, act::toggleStabilizer)
         Tool(R.drawable.ic_grid, stringResource(R.string.grid), w, ui.settings.grid, act::toggleGrid)
@@ -383,6 +382,17 @@ private fun LastShot(ui: CamUi, act: CamActions, modifier: Modifier) {
         if (ui.transfer != null) Box(Modifier.size(52.dp).clip(RoundedCornerShape(9.dp)).background(Color(0xB3000000)), contentAlignment = Alignment.Center) {
             Label("${(ui.transfer * 100).toInt()}%", size = 13.sp, weight = FontWeight.SemiBold, lines = 1)
         }
+    }
+}
+
+/** The last photo, large. A tap anywhere goes back to the camera, which goes on all the while. */
+@Composable
+fun ShotView(photo: Bitmap?, onGallery: () -> Unit, onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
+    Box(Modifier.fillMaxSize().background(Color(0xF2000000)).clickable(onClick = onClose), contentAlignment = Alignment.Center) {
+        if (photo != null) Image(photo.asImageBitmap(), stringResource(R.string.last_shot), Modifier.fillMaxSize().padding(16.dp), contentScale = ContentScale.Fit)
+        Label(stringResource(R.string.open_gallery), Modifier.align(Alignment.BottomCenter).safeBottom().padding(bottom = 18.dp).clip(CircleShape).background(Look.Raised)
+            .clickable(role = Role.Button, onClick = onGallery).padding(horizontal = 18.dp, vertical = 11.dp), size = 14.sp, weight = FontWeight.SemiBold)
     }
 }
 

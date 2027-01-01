@@ -70,7 +70,8 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Camera() {
         var settingsOpen by remember { mutableStateOf(false) }
-        val thumbnail by thumbnailOf(vm.lastSaved)
+        var shot by remember { mutableStateOf<Uri?>(null) }
+        val thumbnail by thumbnailOf(vm.lastSaved, 200)
         val ui = CamUi(vm.link, vm.pc, vm.pairing?.name ?: "PC", vm.shownFps, vm.ping, vm.aspect, vm.device, vm.gyroOn, vm.shake, vm.dolly,
             vm.zoom, vm.photoMode, thumbnail, vm.note, vm.calibrating, vm.transfer, vm.settings, vm.filmed, vm.slow, vm.tracking, vm.scan, vm.traits, vm.look)
         val actions = remember {
@@ -78,7 +79,6 @@ class MainActivity : ComponentActivity() {
                 override fun toggleGyro() = vm.toggleGyro()
                 override fun center() = vm.center()
                 override fun setShake(shake: Shake) = vm.chooseShake(shake)
-                override fun hit() = vm.hit()
                 override fun toggleDolly() = vm.toggleDolly()
                 override fun toggleFreecam() = vm.toggleFreecam()
                 override fun trustFreecam() = vm.trustFreecam()
@@ -99,7 +99,7 @@ class MainActivity : ComponentActivity() {
                 override fun zoomBy(factor: Float) = vm.zoomBy(factor)
                 override fun setPhotoMode(photo: Boolean) { vm.photoMode = photo }
                 override fun shutter() = vm.shutter()
-                override fun openLastShot() { vm.lastSaved?.let(::view) }
+                override fun openLastShot() { shot = vm.lastSaved }
                 override fun openSettings() { settingsOpen = true }
                 override fun scanAgain() = vm.forget()
             }
@@ -120,6 +120,8 @@ class MainActivity : ComponentActivity() {
                 }
             }, modifier, update = { it.setLayerPaint(paint) })
         }
+        // Shown here and not in the gallery: leaving the app cuts the camera off, and some phones then end it altogether.
+        shot?.let { uri -> ShotView(thumbnailOf(uri, 1600).value, { shot = null; view(uri) }) { shot = null } }
         if (vm.intro) Intro { vm.intro = false }
         if (settingsOpen) SettingsSheet(vm.settings, vm.device, if (vm.pc == PcState.READY) vm.traits else Traits(faster = true), vm.calibrated, vm::change, { settingsOpen = false; vm.calibrate() }, { vm.motion.turnBy(90.0) },
             { settingsOpen = false; vm.forget() }, { settingsOpen = false })
@@ -127,13 +129,14 @@ class MainActivity : ComponentActivity() {
 
     private fun view(uri: Uri) {
         try { startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
-        catch (_: ActivityNotFoundException) { }
+        catch (_: ActivityNotFoundException) { } catch (_: SecurityException) { }
     }
 }
 
 @Composable
-private fun thumbnailOf(uri: Uri?) = LocalContext.current.contentResolver.let { resolver ->
+private fun thumbnailOf(uri: Uri?, size: Int) = LocalContext.current.contentResolver.let { resolver ->
     produceState<Bitmap?>(null, uri) {
-        if (uri != null) value = withContext(Dispatchers.IO) { try { resolver.loadThumbnail(uri, Size(200, 200), null) } catch (_: IOException) { null } }
+        if (uri != null) value = withContext(Dispatchers.IO) { try { resolver.loadThumbnail(uri, Size(size, size), null) }
+            catch (_: IOException) { null } catch (_: RuntimeException) { null } catch (_: OutOfMemoryError) { null } } // deleted meanwhile, or the phone is full }
     }
 }

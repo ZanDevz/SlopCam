@@ -210,6 +210,29 @@ public class FollowTests(ITestOutputHelper output)
     }
 
     [Theory]
+    [InlineData(0.4)]
+    [InlineData(0.52)] // a game at 240 pictures a second on a screen that shows 165: it turns less than anybody can count
+    [InlineData(0.65)]
+    [InlineData(1.6)]
+    [InlineData(2.2)]
+    public void Learns_how_much_the_game_turns(double sensitivity)
+    {
+        var wrong = new List<string>();
+        foreach (var (waits, lag) in new[] { (0.02, 1 / Math.PI), (0.1, 1 / Math.PI), (0.1, 0.44), (0.17, 1 / Math.PI) })
+        {
+            var still = Play(_ => 15, 7, sensitivity, lag, waits: waits);
+            var car = Play(t => 25 * Math.Sin(t * 1.5), 9, sensitivity, lag, waits: waits);
+            // Somebody flies past it: the thing seems to jump aside, and the camera has to hurry after it.
+            var past = Play(t => t < 3 ? 0 : t < 3.4 ? 60 * (t - 3) : 24, 9, sensitivity, lag, waits: waits);
+            double Worst(List<double> off, double from) => off.Skip((int)(from * 120)).Max(Math.Abs);
+            var line = $"x{sensitivity}, {waits * 1000:0} ms, lag {lag:0.00}: still {Worst(still, 1):0.0} then {Worst(still, 3.5):0.00}, a car {Worst(car, 3.5):0.0}, flown past {Worst(past, 3):0.0} then {Worst(past, 6.5):0.00}";
+            output.WriteLine(line);
+            if (Worst(still, 3.5) > 1.5 || Worst(car, 3.5) > 8 + 22 * waits || Worst(past, 6.5) > 2) wrong.Add(line);
+        }
+        Assert.Empty(wrong);
+    }
+
+    [Theory]
     [InlineData(1, 60)]
     [InlineData(1.25, 60)]
     [InlineData(1, 30)]

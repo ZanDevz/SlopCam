@@ -260,14 +260,15 @@ final class MotionEngine: @unchecked Sendable {
         locked { dragging = false; if following { return }; glideYaw = min(max(yawSpeed, -220), 220); glidePitch = min(max(pitchSpeed, -220), 220) }
     }
 
-    /// Straight ahead, level, and the way it looked at the start, at once. The way the phone is held now counts as upright.
+    /// Straight ahead, level, and the way it looked at the start, at once. The way the phone is held now counts as upright. To
+    /// the PC it counts as a new start, so that it finds the horizon anew, whatever went wrong since.
     func center() {
         locked {
             if following { return }
             pan((yaw / 360).rounded() * 360 - yaw) // the short way, however often it went round
             jump(to: 0, Self.quick); anchor = nil
             glideYaw = 0; glidePitch = 0
-            leanOff = leanTarget
+            leanOff = leanTarget; landings += 1
             let by = Self.half(-lean)
             lean += by; smoothLean.shift(by); easeLean -= by
         }
@@ -311,8 +312,13 @@ final class MotionEngine: @unchecked Sendable {
             let pace = force > 0 ? (0.35 + 0.65 * force) / pow(2, closer).squareRoot() * tuning.stickGain : 0
             // Nobody pushes a stick exactly sideways. A little up or down is not meant.
             let rise = abs(stickY) < 0.3 * abs(stickX) ? 0 : stickY
-            yaw += turnBySide.step(stickX * pace * Self.turnPerSecond, dt) * dt
+            // A joystick does not tremble, so it goes past the stabilizer: that would hold it back at first and then let it run.
+            let side = turnBySide.step(stickX * pace * Self.turnPerSecond, dt) * dt
+            yaw += side; yawBefore += side; smoothYaw.shift(side)
+            let height = Self.seen(pitch)
             push(pitch: turnByHeight.step(rise * pace * Self.risePerSecond, dt) * dt)
+            smoothPitch.shift(Self.seen(pitch) - height)
+            if turnByHeight.moves { pitchBefore = pitch }
 
             // Smooth while the hand is nearly still, direct as soon as it really moves. Trembling is quick too, but leads
             // nowhere, so it does not count as moving. Close up it shows more.
@@ -322,8 +328,8 @@ final class MotionEngine: @unchecked Sendable {
                 panPitch += ((pitch - pitchBefore) / dt - panPitch) * k
             }
             yawBefore = yaw; pitchBefore = pitch
-            let calm = 0.9 * tuning.stabilizer * tuning.stabilizer * (1 + 0.35 * closer)
-            func lag(_ speed: Double) -> Double { calm / (1 + pow(speed / 12, 1.5)) }
+            let calm = 0.55 * tuning.stabilizer * tuning.stabilizer * (1 + 0.35 * closer)
+            func lag(_ speed: Double) -> Double { calm / (1 + speed / 10) }
             let panSpeed = hypot(panYaw, panPitch), tau = lag(panSpeed)
 
             let leaning = Self.half((tuning.followRoll ? leanTarget - leanOff : 0) - lean)

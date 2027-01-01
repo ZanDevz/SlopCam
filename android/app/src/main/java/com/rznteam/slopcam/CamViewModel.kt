@@ -25,6 +25,7 @@ import org.json.JSONObject
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.sqrt
 
 enum class Shape { VERTICAL, HORIZONTAL, SQUARE, AUTO }
 enum class ClipQuality(val short: Int) { SMALL(720), HIGH(1080), BEST(1440) }
@@ -315,15 +316,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
     fun cancelScan() { client?.freecam(CamClient.FREECAM_LEAVE) }
     fun trustFreecam() { client?.freecam(CamClient.FREECAM_TRUST) }
     fun toggleFreecam() { if (armed) client?.freecam(CamClient.FREECAM_LEAVE) else enterFreecam() }
-    fun hit() { if (!blocked()) motion.hit() }
     fun center() { if (!blocked()) motion.center() }
     fun move(x: Float, y: Float) { if (x == 0f && y == 0f) { moveX = 0f; moveY = 0f } else if (!blocked()) { moveX = x; moveY = y } }
     fun lift(z: Float) { if (z == 0f) moveZ = 0f else if (!blocked()) moveZ = z }
     fun zoomTo(factor: Float) { if (!blocked()) motion.zoomTo(factor) }
     fun zoomBy(factor: Float) { if (!blocked()) motion.zoomBy(factor) }
     fun calibrate() { client?.calibrate() }
-    /** Flies slowly, like Shift in the freecam. Turning is as quick as ever. */
-    fun toggleSlow() { slow = !slow }
+    /** Flies slowly, like Shift in the freecam, and the joystick turns more slowly, too. Both are back at once. */
+    fun toggleSlow() { slow = !slow; apply(settings) }
     /** The joystick that turns the camera: 1 is right and up. */
     fun turn(x: Float, y: Float) { val free = (x != 0f || y != 0f) && !blocked(); motion.stickX = if (free) x else 0f; motion.stickY = if (free) y else 0f }
 
@@ -373,7 +373,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
         motion.gyroGain = s.gyro
         motion.stabilizer = if (s.steady) s.stabilizer else 0f
         motion.shakeAmount = s.shakeAmount
-        motion.stickGain = s.drag
+        motion.stickGain = s.drag * if (slow) sqrt(s.slowSpeed) else 1f
         holdRight = s.holdRight
         motion.followRoll = s.tilt && device.tilt && (gyroOn || !hasGyro) // without a gyro, gravity alone is enough for this
     }
@@ -430,7 +430,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app), CamClient.Listener
             .forEach { sensors.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_FASTEST, handler) }
     }
 
-    companion object { const val FASTEST = 4f }
+    companion object {
+        const val FASTEST = 4f
+        /** Following an object is put away until it holds on to it in every game; see docs/ARSIP-TRACK.md. */
+        const val TRACKING = false
+    }
 
     override fun onCleared() {
         disconnect()

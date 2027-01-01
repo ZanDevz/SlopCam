@@ -51,7 +51,6 @@ class ScreensTest {
         override fun toggleGyro() { calls += "gyro" }
         override fun center() { calls += "center" }
         override fun setShake(shake: Shake) { calls += "shake $shake" }
-        override fun hit() { calls += "hit" }
         override fun toggleDolly() { calls += "dolly" }
         override fun toggleFreecam() { calls += "freecam" }
         override fun toggleGrid() { calls += "grid" }
@@ -202,6 +201,7 @@ class ScreensTest {
         assertEquals("right is positive", 1f, act.turns.maxOf { it.first }, 0.001f); assertEquals("and so is up", 1f, act.turns.maxOf { it.second }, 0.001f); assertEquals("letting go stops", 0f to 0f, act.turns.last())
         assertTrue("it does not fly", act.moves.isEmpty())
         assertTrue("the picture stays", act.looks.isEmpty())
+        if (!CamViewModel.TRACKING) return
         compose.onNodeWithContentDescription("Track").performClick()
         assertEquals(listOf("track"), act.calls)
         ui = ui.copy(tracking = Tracking.PICKING); compose.waitForIdle()

@@ -69,7 +69,7 @@ struct CameraView: View {
                 }
                 Spacer()
                 VStack(spacing: 10) {
-                    RoundButton(icon: "viewfinder", label: text("track"), on: model.tracking != .off) { model.toggleTracking() }
+                    if CamModel.trackingOffered { RoundButton(icon: "viewfinder", label: text("track"), on: model.tracking != .off) { model.toggleTracking() } }
                     Lift(onLift: model.lift)
                 }.opacity(model.armed ? 1 : 0.4)
             }.padding(.horizontal, 12).padding(.bottom, 10).transition(.opacity)
@@ -587,7 +587,6 @@ private struct Tray: View {
             }.padding(3).background(.white.opacity(0.1), in: Capsule())
             HStack(spacing: 0) {
                 if model.photoMode { tap("scope", "center") { model.center() } }
-                tap("bolt", "hit") { model.hit() }
                 tap("arrow.left.and.right.square", "dolly", on: model.dolly) { model.dolly.toggle() }
                 tap("level", "stabilizer", on: model.settings.steady) { model.settings.steady.toggle() }
                 tap("grid", "grid", on: model.settings.grid) { model.settings.grid.toggle() }

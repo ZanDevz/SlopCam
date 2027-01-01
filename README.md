@@ -16,13 +16,12 @@
 - **Dua joystick**: kiri untuk bergerak, kanan untuk memutar kamera tanpa gyro. Keduanya bisa dipakai bersama gyro
 - **Gyro**: HP tegak berarti kamera lurus ke depan, seperti kamera sungguhan. Tombol **Gyro On/Off** ada di atas. Tanpa gyro pun semuanya bisa dipakai
 - **Tilt**: miringkan HP, dan kamera game ikut miring, sampai terbalik sekalipun. Kalau freecam game itu tidak bisa miring, SlopCam memiringkan gambarnya
-- **Center**: kamera langsung lurus dan rata
+- **Center**: kamera kembali lurus ke cakrawala. Ia menunduk ke tanah sebentar dulu, karena hanya di situ arahnya pasti
 - **Stabilizer**: getaran tangan tidak ikut terlihat
-- **Slow**: terbang pelan, seperti Shift di freecam. Kecepatan biasa dan pelannya bisa diatur sendiri
-- **Track**: ketuk mobil atau pemain di gambar, dan kamera menjaganya di tengah. Kalau tertutup, SlopCam menunggu dan mencari benda yang sama. Ia tidak pindah ke benda lain
+- **Slow**: terbang dan memutar kamera pelan, seperti Shift di freecam. Kecepatan biasa dan pelannya bisa diatur sendiri
 - **Foto** dengan sembilan filter: Vivid, Dramatic, Mono, Silvertone, Noir, dan lainnya. Hasilnya dikirim ke galeri HP
 - Zoom halus dari .5× sampai 5×: ketuk lensa, geser roda zoom, atau cubit. Zoom dari mouse PC ikut tampil di HP
-- Efek getaran: **Handheld**, **Walk** (hanya saat bergerak), dan **Car**, ditambah **Impact** dan **Dolly zoom**
+- Efek getaran: **Handheld**, **Walk** (hanya saat bergerak), dan **Car**, ditambah **Dolly zoom**
 - **Daftar HP di PC**: nama dan alamat IP setiap HP yang pernah memindai kode. Tekan **Remove**, dan HP itu tidak bisa menyambung lagi sampai memindai kode baru
 - Bentuk gambar: vertikal, horizontal, kotak, atau Auto yang mengikuti jendela Roblox di PC
 - Untuk HP biasa sampai kencang: **Auto** memilih kualitas yang sanggup diputar HP-mu. Fitur yang tidak didukung diberi tanda **Device Not Supported**
@@ -37,7 +36,7 @@ Begitu freecam menyala, kamera menunduk ke tanah sekitar satu detik lalu naik la
 | Aplikasi Android 10+ | Kode sambungan dan geraknya sudah mengendalikan freecam asli Roblox di Roblox Studio: 55 fps, dan kamera mengikuti gerakan. Jedanya sekarang sekitar 0,17 detik menurut simulasi, supaya gerakannya halus saat fps game naik-turun. Paling pas dengan Maximum Frame Rate 60 di pengaturan Roblox. Di satu HP fisik (Android 16, WiFi 2,4 GHz), gambarnya sekitar 52 fps tanpa crash. **Foto belum dipastikan sampai ke galeri HP fisik.** |
 | Aplikasi iPhone (iOS 16+) | Kodenya lengkap, tetapi **belum pernah dibangun atau dijalankan**, karena butuh Mac. Lihat di bawah. |
 
-Versi 2.2 belum dicoba di HP fisik maupun di game Roblox sungguhan; yang sudah lulus adalah tes otomatis dan rangkaian penuh dengan game contoh milik proyek ini. Di simulasi dengan pohon, gedung, dan mobil kembar, pelacakan salah sasaran di sekitar 0,6 % gambar. Penyebab utamanya mobil kembar yang berhenti di dekat tempat mobilmu menghilang.
+Versi 2.2 belum dicoba di HP fisik maupun di game Roblox sungguhan; yang sudah lulus adalah tes otomatis dan rangkaian penuh dengan game contoh milik proyek ini. Fitur mengikuti benda (Track) disimpan dulu; lihat [docs/ARSIP-TRACK.md](docs/ARSIP-TRACK.md).
 
 Encoder AMD dan Intel, dan game milik orang lain, belum diuji. Kalau ada yang tidak beres, buka issue.
 

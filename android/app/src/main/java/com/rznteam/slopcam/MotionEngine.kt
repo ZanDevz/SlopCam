@@ -336,14 +336,17 @@ class MotionEngine {
         glidePitch = pitchSpeed.toDouble().coerceIn(-MAX_GLIDE, MAX_GLIDE)
     }
 
-    /** Straight ahead, level, and the way it looked at the start, at once. The way the phone is held now counts as upright. */
+    /**
+     * Straight ahead, level, and the way it looked at the start, at once. The way the phone is held now counts as upright. To
+     * the PC it counts as a new start, so that it finds the horizon anew, whatever went wrong since.
+     */
     @Synchronized
     fun center() {
         if (following) return
         pan(Math.round(yaw / 360) * 360.0 - yaw) // the short way, however often it went round
         jumpTo(0.0, QUICK); anchored = false
         glideYaw = 0.0; glidePitch = 0.0
-        leanOff = leanTarget
+        leanOff = leanTarget; landings++
         val by = half(-lean); lean += by; smoothLean.shift(by); easeLean -= by
     }
 
@@ -396,8 +399,12 @@ class MotionEngine {
         val quick = (0.35 + 0.65 * push) / sqrt(max(1.0, 2.0.pow(zoomNow + zoomShift)))
         // Nobody pushes a stick exactly sideways. A little up or down is not meant.
         val rise = abs(stickY.toDouble()).let { if (it < 0.3 * abs(stickX)) 0.0 else it * sign(stickY) }
-        yaw += turnBySide.step(if (push > 0) stickX * quick * stickGain * TURN_PER_SECOND else 0.0, dt) * dt
+        // A joystick does not tremble, so it goes past the stabilizer: that would hold it back at first and then let it run.
+        val side = turnBySide.step(if (push > 0) stickX * quick * stickGain * TURN_PER_SECOND else 0.0, dt) * dt
+        yaw += side; yawBefore += side; smoothYaw.shift(side)
+        val height = seen(pitch)
         push(turnByHeight.step(if (push > 0) rise * quick * stickGain * RISE_PER_SECOND else 0.0, dt) * dt)
+        smoothPitch.shift(seen(pitch) - height); if (turnByHeight.moves) pitchBefore = pitch
 
         // Smooth while the hand is nearly still, direct as soon as it really moves. Trembling is quick too, but leads nowhere,
         // so it does not count as moving. Close up it shows more.
@@ -407,8 +414,8 @@ class MotionEngine {
             panPitch += ((pitch - pitchBefore) / dt - panPitch) * k
         }
         yawBefore = yaw; pitchBefore = pitch
-        val calm = 0.9 * stabilizer * stabilizer * (1 + 0.35 * max(0.0, zoomNow + zoomShift))
-        fun lag(speed: Double) = calm / (1 + (speed / 12).pow(1.5))
+        val calm = 0.55 * stabilizer * stabilizer * (1 + 0.35 * max(0.0, zoomNow + zoomShift))
+        fun lag(speed: Double) = calm / (1 + speed / 10) // never all at once, or a pan would start late and then leap
         val panSpeed = hypot(panYaw, panPitch); val tau = lag(panSpeed)
 
         val leaning = half((if (followRoll) leanTarget - leanOff else 0.0) - lean)
