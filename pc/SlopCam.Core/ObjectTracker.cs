@@ -725,6 +725,22 @@ sealed class Sway
         return most > 0 ? best : null;
     }
 
+    /// <summary>Whether the second picture stands like the first again, and not turned by these degrees as it was before.</summary>
+    public static bool Level(Shot a, Shot b, double turned)
+    {
+        double side = Math.Min(a.Width, a.Height) * 0.9;
+        var (oldRe, oldIm) = Edges(a, side);
+        double Best(double around)
+        {
+            double most = 0;
+            for (double d = -3; d <= 3; d++) { var (re, im) = Edges(b, side, around + d); if (Shift(re, im, oldRe, oldIm) is { } s && Math.Abs(s.X) + Math.Abs(s.Y) < N / 5) most = Math.Max(most, s.Clear); }
+            return most;
+        }
+        double level = Best(0);
+        for (double d = 7; d < Math.Abs(turned) + 3; d += 7) if (Best(Math.CopySign(d, turned)) >= level) return false; // not half way either
+        return level > 0;
+    }
+
     /// <summary>The outlines in a square in the middle, turned by some degrees, ready to be compared. Edges only: a bright sky says nothing about where things are.</summary>
     static (float[] Re, float[] Im) Edges(Shot s, double side, double angle = 0)
     {

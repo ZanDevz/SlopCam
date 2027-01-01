@@ -195,6 +195,7 @@ public sealed class GameForm : Form
 
     /// <summary>Looks to where the freecam starts.</summary>
     public void Begin() => (_pitch, _pitchGoal, _pitchSpeed) = (StartsAt, StartsAt, 0);
+    public void Begin(double x, double y, double z, double yaw) => (_x, _y, _z, _yaw, _yawGoal) = (x, y, z, yaw, yaw);
 
     /// <summary>Whether the car can be seen from here now and for so many seconds.</summary>
     public bool StaysInSight(double seconds)
@@ -240,7 +241,7 @@ public sealed class GameForm : Form
         foreach (var k in Down) HeldMs[k] = HeldMs.GetValueOrDefault(k) + dt;
         double Dir(Keys a, Keys b) => (Down.Contains(a) ? 1 : 0) - (Down.Contains(b) ? 1 : 0);
         if (_rollKeys.Count == 0) _rollIgnored = false;
-        if (!_rollIgnored && Tilts && FreecamOn) _rollGoal += Dir(Keys.C, Keys.Z) * 90 * dt / 1000;
+        if (!_rollIgnored && Tilts && FreecamOn) _rollGoal += Dir(Keys.C, Keys.Z) * 90 * dt / 1000 * Math.Sqrt(Math.Tan(_fov * Math.PI / 360) / Math.Tan(35 * Math.PI / 180)); // zoomed in it leans slower, as in Roblox
         for (double left = dt / 1000; left > 0; left -= 0.002) // the same slow spring as the real freecam
         {
             const double w = 2 * Math.PI;

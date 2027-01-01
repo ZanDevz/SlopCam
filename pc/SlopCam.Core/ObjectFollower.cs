@@ -37,6 +37,8 @@ public sealed class ObjectFollower(VideoPipeline video) : IAsyncDisposable
     public FollowState State => _state;
     /// <summary>The last reason why the picture could not be watched, for diagnostics.</summary>
     public string? Error { get; private set; }
+    /// <summary>Why it was last out of sight or found again, for diagnostics.</summary>
+    public string Why { get; private set; } = "";
     /// <summary>How long one picture takes to look through, in milliseconds.</summary>
     public double Effort { get; private set; }
 
@@ -122,6 +124,7 @@ public sealed class ObjectFollower(VideoPipeline video) : IAsyncDisposable
                 else tracker.Next(shot);
 
                 var spot = tracker.Spot;
+                Why = tracker.Why;
                 if (tracker.Seen)
                 {
                     lastSeen = now;

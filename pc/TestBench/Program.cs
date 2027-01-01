@@ -36,7 +36,7 @@ static class Program
             DryTrack.RunAll(dry, args.ElementAtOrDefault(2));
             return 0;
         }
-        if (args is ["--scan-dry", var scan]) { DryScan.Run(scan); return 0; }
+        if (args is ["--scan-dry", var scan, ..]) { DryScan.Run(scan, args.Length > 2 ? int.Parse(args[2]) : 5); return 0; }
         if (args is ["--track-dry-one", var which, var into, ..])
         {
             File.WriteAllText(into, DryTrack.Run(int.Parse(which), args.ElementAtOrDefault(3)));
@@ -51,8 +51,9 @@ static class Program
                 server.Start();
                 form.TopMost = true;
                 Check.TakeFocus(form.Handle);
-                await Task.Delay(int.Parse(seconds) * 1000);
-                File.WriteAllText(result, $"yaw {form.CountsX} pitch {form.CountsY} wheel {form.WheelNotches} w {form.HeldMs.GetValueOrDefault(Keys.W):0} freecam {form.FreecamToggles} roll {form.Roll:0} packets {server.ControlPackets} held {form.Down.Count} right {form.RightHeld}");
+                var rolls = new List<string>();
+                for (int i = 0; i < int.Parse(seconds) * 5; i++) { await Task.Delay(200); if (form.Roll != 0) rolls.Add($"{form.Roll:0}{(form.Down.Contains(Keys.C) ? "C" : form.Down.Contains(Keys.Z) ? "Z" : "")}"); }
+                File.WriteAllText(result, $"{server.Freecam.Saw}\n{server.Freecam.Traits}\nleaned {string.Join(' ', rolls.Take(90))}\nyaw {form.CountsX} pitch {form.CountsY} wheel {form.WheelNotches} w {form.HeldMs.GetValueOrDefault(Keys.W):0} freecam {form.FreecamToggles} roll {form.Roll:0} packets {server.ControlPackets} held {form.Down.Count} right {form.RightHeld}");
                 form.Close();
             };
         // Weak Wi-Fi: --slow PROCESS SECONDS MBPS LOSS SETTINGS-JSON REPORT films a program for a phone behind a bad link. PROCESS "self" is this test game.
@@ -341,6 +342,7 @@ sealed class Check(GameForm form)
         lock (phone.Marks) Expect(phone.Marks.Count - marks > 500, $"the phone hears where it is ({(phone.Marks.Count - marks) / 12.0:0} times a second, {phone.Marks.Skip(marks).Count(m => m[0] == 2)} times out of sight)");
         Log.Add($"info  {server.Follower.Effort:0.0} ms of work for each picture");
 
+        var stood = form.Position;
         s = s with { MoveX = 0.6f };
         from = form.CarSeen.Count;
         await Hold(4);
@@ -359,17 +361,24 @@ sealed class Check(GameForm form)
         Expect(status.GetProperty("track").GetString() == "off" && Math.Abs(form.Yaw - yaw) < 0.7 && Math.Abs(form.Pitch - pitch) < 0.7, $"after letting go the camera rests (moved {form.Yaw - yaw:0.00}, {form.Pitch - pitch:0.00})");
         Expect(Math.Abs(s.Pitch - 10 - form.Pitch) < 3, $"and the phone knows how far up it looks ({s.Pitch - 10:0.0}, really {form.Pitch:0.0})");
 
-        // The car drives away for good.
+        // The car drives away for good. First back to where the camera stood, for the walk may have ended against a wall.
+        form.Begin(stood.X, stood.Y, stood.Z, form.Yaw);
         await phone.SendAsync(ClientMessage.Track, 1);
         for (int i = 0; i < 40; i++) { s = s with { Yaw = s.Yaw + 0.12f * (float)form.CarSeen[^1].Right }; await Hold(0.1); } // look for it by hand
-        for (int i = 0; i < 160 && (!form.CarSeen.TakeLast(30).All(c => c.Clear && Math.Abs(c.Right) < 14) || !form.StaysInSight(2.5)); i++) { s = s with { Yaw = s.Yaw + 0.12f * (float)form.CarSeen[^1].Right }; await Hold(0.1); }
+        // A finger waits until the picture rests, or it taps on what is behind the car.
+        for (int i = 0; i < 160; i++)
+        {
+            if (Math.Abs(form.CarSeen[^1].Right) < 12 && form.StaysInSight(3.5)) { await Hold(0.8); if (Math.Abs(form.CarSeen[^1].Right) < 20) break; }
+            s = s with { Yaw = s.Yaw + 0.12f * (float)form.CarSeen[^1].Right };
+            await Hold(0.1);
+        }
         await Pick();
         await Hold(2);
-        Expect(phone.Status.Contains("\"track\":\"following\""), $"it can be followed again ({phone.Status[phone.Status.IndexOf("\"track\"")..]}, off by {form.CarSeen[^1].Right:0.0}) {server.Follower.Error}");
+        Expect(phone.Status.Contains("\"track\":\"following\"") && Far(form.CarSeen[^1]) < 4, $"it can be followed again ({Tracked()}, off by {form.CarSeen[^1].Right:0.0}, {server.Follower.Why}, car {form.CarBox.Width:0}x{form.CarBox.Height:0}) {server.Follower.Error}");
         form.Drive = null;
-        yaw = form.Yaw;
+        yaw = form.Yaw; marks = phone.Marks.Count;
         await Hold(1.5);
-        Expect(phone.Status.Contains("\"track\":\"searching\""), $"when it is gone it looks for it ({Tracked()})");
+        Expect(phone.Status.Contains("\"track\":\"searching\""), $"when it is gone it looks for it ({Tracked()}, told {phone.Marks.Count - marks} times, {server.Follower.Why})");
         await Hold(10);
         Expect(phone.Status.Contains("\"track\":\"lost\"") && Math.Abs(form.Yaw - yaw) < 25, $"and then gives up, without running off (turned {form.Yaw - yaw:0.0}, {Tracked()})");
         phone.Dispose();

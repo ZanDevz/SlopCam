@@ -25,6 +25,7 @@ class LiveTest {
         val frames = Collections.synchronizedList(ArrayList<VideoFrame>())
         var status = ""
         var ping = -1
+        var rolled = 0f
         val motion = MotionEngine().apply { stabilizer = 0f; gyroOn = true }
         var forward = 0f
         val news = Collections.synchronizedList(ArrayList<String>())
@@ -45,7 +46,7 @@ class LiveTest {
             override fun onStatus(json: String) { status = json; println("STATUS ${System.currentTimeMillis() % 100000} $json") }
             override fun onPing(millis: Int) { ping = millis }
         }, { """{"shape":"vertical","short":406,"fps":60,"mbps":10,"clipShort":1080,"clipFps":60,"clipQuality":1}""".toByteArray() }) { dt ->
-            val o = motion.step(dt, forward)
+            val o = motion.step(dt, forward); rolled = o.roll
             ControlState(1, (if (o.aiming) ControlState.AIM else 0) or ControlState.HOLD_RIGHT, o.yaw, o.pitch, 0f, forward, 0f, o.zoom, o.pose.copy(angle = o.roll))
         }
         client.start()
@@ -53,10 +54,11 @@ class LiveTest {
         while (frames.isEmpty() && System.nanoTime() < limit) Thread.sleep(20)
         assertTrue("connected: $links", Link.CONNECTED in links)
         val first = frames.first()
-        assertEquals(406 to 722, first.width to first.height)
+        assertTrue("filmed ${first.width} x ${first.height}: upright and with room to lean", first.height in 600..1000 && first.width in 406..first.height)
         client.freecam(CamClient.FREECAM_ENTER)
         while ("\"freecam\":\"on\"" !in status && System.nanoTime() < limit) Thread.sleep(20)
         assertTrue("freecam on: $status", "\"freecam\":\"on\"" in status)
+        Thread.sleep(1500) // the film starts anew with less room around it, and the camera finds the horizon
         assertTrue("a stream starts with a key frame", frames.first().isKey)
 
         // Swing the phone 90 degrees to the right in one second, at a sensor rate of 400 Hz.
@@ -71,15 +73,14 @@ class LiveTest {
         val seconds = (System.nanoTime() - began) / 1e9
         val rate = (frames.size - from) / seconds
         val lean = 25 * PI / 180 // the phone leans, and stays that way
-        motion.onGravity((-9.81 * kotlin.math.sin(lean)).toFloat(), (9.81 * kotlin.math.cos(lean)).toFloat(), 0f)
-        Thread.sleep(1500)
+        repeat(200) { motion.onGravity((-9.81 * kotlin.math.sin(lean)).toFloat(), (9.81 * kotlin.math.cos(lean)).toFloat(), 0f); Thread.sleep(10) }
         client.photo(PhotoLook.VIVID_WARM)
         val savedBy = System.nanoTime() + 8_000_000_000
         while (!news.contains("photo saved") && System.nanoTime() < savedBy) Thread.sleep(20)
         assertTrue("it arrived: $news", news.contains("photo saved"))
         client.close()
         System.getProperty("slopcam.out")?.let { out -> File(out).outputStream().use { f -> frames.forEach { f.write(it.data) } } }
-        println("LIVE ${"%.1f".format(rate)} fps, ping $ping ms, ${first.width}x${first.height}, status $status")
+        println("LIVE rolled $rolled, ${"%.1f".format(rate)} fps, ping $ping ms, ${first.width}x${first.height}, status $status")
         assertTrue("frame rate was $rate", rate > 45)
         assertTrue("game in focus: $status", status.contains("\"focused\":true"))
         assertTrue(frames.zipWithNext().all { (a, b) -> b.ptsUs > a.ptsUs })

@@ -141,6 +141,15 @@ public sealed class GameScan(Func<Shot?> look, IInputSink sink, Func<double>? cl
         return stays >= 6 && stays > goes * 0.2;
     }
 
+    /// <summary>Whether there is enough to see for a turn to show.</summary>
+    static bool Busy(Shot a)
+    {
+        int edges = 0, n = 0;
+        for (int y = a.Height / 10; y < a.Height * 9 / 10; y += 5) for (int x = a.Width / 10; x < a.Width * 9 / 10; x += 5, n++)
+            if (Math.Abs(Light(a, x, y) - Light(a, x + 4, y)) + Math.Abs(Light(a, x, y) - Light(a, x, y + 4)) > 14) edges++;
+        return edges > n * 0.02;
+    }
+
     /// <summary>Whether it is another picture altogether, leaving out the middle, where the player stands.</summary>
     static bool Changed(Shot a, Shot b)
     {
@@ -172,20 +181,31 @@ public sealed class GameScan(Func<Shot?> look, IInputSink sink, Func<double>? cl
         part(0);
 
         // Tilting: Roblox's own freecam has Z and C, and so have some games that bring their own.
-        if (Look() is not { } upright) return t;
-        double down = Now;
-        await HoldAsync(240, ct, Key.C);
-        double held = (Now - down) / 1000.0;
-        await Wait(900, ct);
-        double? turned0 = Look() is { } leaning ? Sway.Turned(upright, leaning, -90 * held) : null;
-        Log = $"turned {turned0:0.0} in {held:0.00}";
-        if (turned0 is { } turned && Math.Abs(turned) > 5)
+        for (int round = 0; round < 3; round++)
         {
+            if (Look() is not { } upright) return t;
+            double down = Now;
+            await HoldAsync(240, ct, Key.C);
+            double held = (Now - down) / 1000.0;
+            await Wait(900, ct);
+            double? turned0 = Look() is { } leaning ? Sway.Turned(upright, leaning, -90 * held) : null;
+            Log = $"turned {turned0:0.0} in {held:0.00}";
+            if (turned0 is not { } turned || Math.Abs(turned) <= 5)
+            {
+                await HoldAsync(240, ct, Key.Z); // in case it did lean, only nobody can see it
+                await Wait(700, ct);
+                if (round == 2 || (turned0 != null && Busy(upright))) break; // it would have been seen
+                // Nothing but sky, or nothing but road. So look further down, and then further up.
+                sink.RightButton(true);
+                try { await Wait(60, ct); sink.MoveMouse(0, round == 0 ? 100 : -220); await Wait(1300, ct); }
+                finally { sink.RightButton(false); }
+                continue;
+            }
             double rate = -turned / held; // a camera that leans to the right sees the world lean to the left
             if (Math.Abs(Math.Abs(rate) - 90) < 22) rate = Math.Sign(rate) * 90; // what Roblox's own does; the measuring is only this rough
             await HoldAsync(45, ct, Key.Z); await Wait(50, ct); await HoldAsync(45, ct, Key.Z);
             await Wait(450, ct);
-            bool Level(Shot? now) => now is { } n && Sway.Turned(upright, n) is { } r && Math.Abs(r) < 3.5;
+            bool Level(Shot? now) => now is { } n && Sway.Level(upright, n, turned);
             var how = LevelBy.Turning;
             if (Level(Look())) how = LevelBy.DoubleTap;
             else
@@ -196,32 +216,46 @@ public sealed class GameScan(Func<Shot?> look, IInputSink sink, Func<double>? cl
                 await Wait(600, ct);
             }
             t = t with { TiltRate = rate, Level = how };
+            break;
         }
         part(0.35);
 
-        // Flying: how far does the same short push go by itself, with Shift, and after the arrow key?
-        async Task<double?> Push(params Key[] keys)
+        // Flying: a short push there and the same one back end where they began, unless one of them was slower or faster. How far
+        // a push goes is hard to tell among things near and far, but whether everything is back in its place is not.
+        int push = 110;
+        async Task Push(params Key[] keys) { await HoldAsync(push, ct, keys); await Wait(600, ct); }
+        static double? Far(Shot? a, Shot? b) => a is { } from && b is { } to && Sway.Between(from, to) is { } s ? Math.Sqrt(s.X * s.X + s.Y * s.Y) : null;
+        var here = Look();
+        await Push(Key.D);
+        double? usual = Far(here, Look());
+        if (usual is null or > 0.25 or < 0.06)
         {
-            if (Look() is not { } from) return null;
-            await HoldAsync(110, ct, keys);
-            await Wait(600, ct);
-            return Look() is { } to && Sway.Between(from, to) is { } s ? Math.Abs(s.X) : null;
+            push = usual is < 0.06 ? 240 : 50; // far away from everything, or so close that it rushes by
+            await Push(Key.A); // it is not quite back now, which does not matter
+            here = Look();
+            await Push(Key.D);
+            usual = Far(here, Look());
         }
-        double? usual = await Push(Key.D), slow = await Push(Key.Shift, Key.A);
+        Log += $"; push {usual:0.000}";
+        bool seen = usual is > 0.02;
+        bool Back(double? far) => far is { } f && f < Math.Max(0.012, 0.33 * Math.Min(usual ?? 0, 0.25));
+        await Push(Key.Shift, Key.A);
+        double? left = Far(here, Look());
+        Log += $" slow {left:0.000}";
+        if (seen) t = t with { SlowBy = Back(left) ? 1 : 0.25 };
         part(0.6);
-        Log += $"; push {usual:0.000} slow {slow:0.000}";
-        if (usual is > 0.02 && slow is { } sl) t = t with { SlowBy = sl < usual * 0.55 ? 0.25 : 1 };
-        if (usual is > 0.02) // or a change could not be told, and it would be left flying fast
+        if (seen) // or a change could not be told, and it would be left flying fast
         {
+            here = Look();
+            await Push(Key.D);
             await HoldAsync(1350, ct, Key.Up); // doubles the speed
             part(0.8);
-            // Close to the ground twice as far is out of the picture; then compare the slow pushes.
-            bool near = usual > 0.15 && t.SlowBy < 1;
-            double? fast = near ? await Push(Key.Shift, Key.D) : await Push(Key.A);
-            Log += $" fast {fast:0.000}";
-            if (fast is null || fast > (near ? slow : usual) * 1.45)
+            await Push(Key.A);
+            left = Far(here, Look());
+            Log += $" fast {left:0.000}";
+            if (!Back(left))
             {
-                t = t with { Faster = fast != null };
+                t = t with { Faster = true };
                 await HoldAsync(1350, ct, Key.Down);
             }
             else await HoldAsync(45, ct, Key.Up); // in Roblox's newest freecam it opened a menu; this closes it

@@ -16,21 +16,24 @@ Pasang PC dan HP bersamaan kalau cara bicaranya berubah (lihat `docs/PROTOCOL.md
 
 | Mau mengubah | Buka |
 | --- | --- |
-| Gyro, belok, miring, getaran, benturan, zoom | `android/app/src/main/java/com/rznteam/slopcam/MotionEngine.kt` |
+| Gyro, joystick, miring, stabilizer, efek getaran, zoom | `android/app/src/main/java/com/rznteam/slopcam/MotionEngine.kt` |
 | Tampilan kamera di HP | `CameraScreen.kt`, `Controls.kt`, dan `ZoomControl.kt` di folder yang sama |
 | Pengaturan di HP | `SettingsSheet.kt` |
 | Tulisan di HP | `android/app/src/main/res/values-in/strings.xml` (Indonesia) dan `values/strings.xml` (Inggris) |
 | Penghubung antara tombol, sensor, dan PC | `CamViewModel.kt` |
 | Jendela program PC | `pc/SlopCam.App/MainWindow.xaml` |
 | Tombol dan mouse yang dikirim ke Roblox | `pc/SlopCam.Core/InputMapper.cs` |
+| Mencari tombol freecam dan fiturnya | `pc/SlopCam.Core/GameScan.cs`, urutannya di `FreecamGate.cs` |
+| Memiringkan kamera game | `pc/SlopCam.Core/RollKeeper.cs` |
+| Daftar HP yang boleh menyambung | `pc/SlopCam.Core/DeviceBook.cs` |
 | Mengetahui kamera game sedang melihat seberapa tinggi | `pc/SlopCam.Core/PitchKeeper.cs` |
 | Mengenali benda yang dilacak | `pc/SlopCam.Core/ObjectTracker.cs` |
 | Cara kamera mengejar benda itu | `pc/SlopCam.Core/FollowControl.cs`, dihubungkan oleh `ObjectFollower.cs` |
 | Gambar langsung ke HP | `pc/SlopCam.Core/VideoPipeline.cs` |
-| Rekaman dan foto | `pc/SlopCam.Core/ClipStudio.cs`, kemiringannya di `Tilt.cs` |
+| Foto | `pc/SlopCam.Core/ClipStudio.cs`, kemiringannya di `Tilt.cs`, filternya di `Look.cs` |
 | Aplikasi iPhone | `ios/SlopCam`, nama berkasnya sama dengan yang di Android |
 
-`MotionEngine.kt` dan `MotionEngine.swift` harus selalu sama hitungannya. Begitu juga `Tilt.kt`, `Tilt.swift`, dan `Tilt.cs`.
+`MotionEngine.kt` dan `MotionEngine.swift` harus selalu sama hitungannya. Begitu juga `Tilt.kt`, `Tilt.swift`, dan `Tilt.cs`, serta filter foto di `PhotoLook.kt`, `PhotoLook.swift`, dan `Look.cs`.
 
 ## Mencoba tanpa Roblox
 
@@ -44,7 +47,9 @@ dotnet build pc/TestBench -c Release
 | --- | --- |
 | `TestBench --check laporan.txt` | Semua fitur dari awal sampai akhir. **Membuka jendela dan menggerakkan mouse sungguhan** |
 | `TestBench --track laporan.txt` | Melacak mobil di game contoh, sekitar 45 detik. **Juga menggerakkan mouse sungguhan** |
-| `TestBench --track-dry laporan.txt` | Simulasi pelacakan tanpa jendela dan tanpa mouse |
+| `TestBench --gate laporan.txt` | Mencari freecam di game cepat, lambat, dan yang tidak punya, sekitar 2 menit. **Juga menggerakkan mouse sungguhan** |
+| `TestBench --track-dry laporan.txt` | 20 simulasi pelacakan tanpa jendela dan tanpa mouse |
+| `TestBench --scan-dry laporan.txt` | Simulasi pencarian freecam di banyak jenis game |
 
 ## Alat yang dipakai
 

@@ -15,11 +15,11 @@ static class DryScan
         readonly Bitmap _full = new(W, H, PixelFormat.Format32bppRgb);
         readonly Graphics _g;
         readonly double _step;
-        double _now; int _x; bool _right;
+        double _now; int _x, _y; bool _right;
         public int Left { get; private set; }
 
         public World(GameForm form, double fps) { Form = form; _g = Graphics.FromImage(_full); _step = 1000 / fps; for (int i = 0; i < 20; i++) Tick(); }
-        void Tick() { _now += _step; Form.Advance(_now, _right ? _x : 0, 0); _x = 0; }
+        void Tick() { _now += _step; Form.Advance(_now, _right ? _x : 0, _right ? _y : 0); _x = _y = 0; }
         public double Clock() => _now;
         public Task Wait(int ms, CancellationToken ct) { for (double until = _now + ms; _now < until;) Tick(); return Task.CompletedTask; }
         public Shot? Look()
@@ -32,14 +32,14 @@ static class DryScan
             _full.UnlockBits(data);
             return new(pixels, H, H);
         }
-        public void MoveMouse(int dx, int dy) { _x += dx; Left += dx; }
+        public void MoveMouse(int dx, int dy) { _x += dx; _y += dy; Left += dx; }
         public void Wheel(int units) { }
         public void RightButton(bool down) => _right = down;
         public void Key(Key key, bool down) => Form.Press(key == SlopCam.Core.Key.Shift ? Keys.ShiftKey : Enum.Parse<Keys>(key.ToString()), down);
         public void Save(string path) { Look(); _full.Save(path); }
     }
 
-    public static void Run(string report)
+    public static void Run(string report, int seed = 5)
     {
         var lines = new List<string>();
         async Task Nudge(string what, Nudged[] right, Action<GameForm> set, double fps = 60, string? picture = null)
@@ -91,7 +91,14 @@ static class DryScan
                 await Traits("nothing but looking and flying", new(Key.P), f => (f.Tilts, f.ArrowsSpeedUp, f.ShiftSlows) = (false, false, false), fps);
             }
         }
-        All().GetAwaiter().GetResult();
+        if (seed == 5) All().GetAwaiter().GetResult();
+        // From anywhere, looking anywhere: what it finds must not depend on the view.
+        var dice = new Random(seed);
+        for (int i = 0; i < (seed == 5 ? 40 : 100); i++)
+        {
+            double x = dice.NextDouble() * 60 - 30, y = 2 + dice.NextDouble() * 25, z = dice.NextDouble() * 60 - 30, yaw = dice.NextDouble() * 360; int at = dice.Next(-85, 20);
+            Traits($"from {x:0} {y:0} {z:0} looking {yaw:0} and {at} up", new GameTraits(Key.P, 90, LevelBy.DoubleTap, 0.25, true), f => { f.StartsAt = at; f.Trees = at % 2 == 0; f.Begin(x, y, z, yaw); }, i % 3 == 0 ? 30 : 60).GetAwaiter().GetResult();
+        }
         File.WriteAllLines(report, lines);
     }
 }

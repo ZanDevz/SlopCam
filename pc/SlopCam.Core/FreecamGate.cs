@@ -96,6 +96,7 @@ public sealed class FreecamGate(GameWindow game, WindowsInputSink sink)
             _known = null;
             Show("features");
             var found = FindsFeatures ? await _scan.TraitsAsync(toggle, p => Show("features", "", p), ct) : new(toggle);
+            Saw += $" {_scan.Log}";
             (_known, _knownWindow) = (found, game.Handle);
         }
         Traits = _known;
