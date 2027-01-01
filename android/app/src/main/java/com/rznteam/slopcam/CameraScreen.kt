@@ -485,7 +485,7 @@ fun DeviceScan(device: Device, walk: Walk, wait: Boolean, onDone: () -> Unit) {
     Column(Modifier.fillMaxSize().background(Color.Black).then(if (known && !wait) Modifier.clickable(onClick = onDone) else Modifier).safeDrawingPadding().verticalScroll(rememberScrollState()).padding(28.dp),
         Arrangement.Center, Alignment.CenterHorizontally) {
         Label(if (known) "Device Scan" else stringResource(R.string.processing), size = 26.sp, weight = FontWeight.SemiBold)
-        Label(listOf(Build.MANUFACTURER.replaceFirstChar { it.uppercase() }, Build.MODEL).joinToString(" "), Modifier.padding(top = 4.dp, bottom = 20.dp), Look.Quiet, 14.sp, align = TextAlign.Center)
+        Label(if (Build.MODEL.startsWith(Build.MANUFACTURER, true)) Build.MODEL else "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}", Modifier.padding(top = 4.dp, bottom = 20.dp), Look.Quiet, 14.sp, align = TextAlign.Center)
         Column(Modifier.widthIn(max = 360.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Look.Raised).padding(vertical = 6.dp)) {
             Found("Gyro", stringResource(if (device.gyro) R.string.scan_gyro else R.string.scan_no_gyro), device.gyro)
             Found("Tilt Sensor", stringResource(if (device.tilt) R.string.scan_tilt else R.string.scan_no_tilt), device.tilt)
