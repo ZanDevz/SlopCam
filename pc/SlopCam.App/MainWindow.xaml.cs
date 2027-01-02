@@ -30,6 +30,7 @@ public partial class MainWindow : Window
     byte[] _key;
     PcWheel? _wheel;
     bool _addPhone; // show the code although a phone is connected
+    bool _installing; // winget is fetching ffmpeg
 
     public MainWindow()
     {
@@ -73,6 +74,15 @@ public partial class MainWindow : Window
         NetworkChange.NetworkAddressChanged += OnNetworkChanged;
         ShowQr();
         ShowState();
+        Loaded += async (_, _) => await InstallFfmpegAsync();
+    }
+
+    async Task InstallFfmpegAsync()
+    {
+        _installing = true;
+        ShowState();
+        try { await FfmpegSetup.EnsureAsync(); }
+        finally { _installing = false; ShowState(); }
     }
 
     void OnNetworkChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(ShowQr);
@@ -144,8 +154,10 @@ public partial class MainWindow : Window
         Step(DotFreecam, FreecamTitle, FreecamText, fDot, fTitle, fText);
 
         bool noFfmpeg = VideoPipeline.FindFfmpeg() is null;
-        var (dot, title, text) = noFfmpeg
-            ? (Bad, T("ffmpeg is missing", "ffmpeg belum terpasang"), T("Run this in a terminal, then restart SlopCam: winget install yt-dlp.FFmpeg", "Jalankan di terminal, lalu buka ulang SlopCam: winget install yt-dlp.FFmpeg"))
+        var (dot, title, text) = noFfmpeg && _installing
+            ? (Wait, T("Installing ffmpeg", "Memasang ffmpeg"), T("Wait until the terminal window closes.", "Tunggu sampai jendela terminal tertutup."))
+            : noFfmpeg
+            ? (Bad, T("ffmpeg is missing", "ffmpeg belum terpasang"), T("It could not be installed by itself. Run this in a terminal, then restart SlopCam: winget install yt-dlp.FFmpeg", "Gagal terpasang otomatis. Jalankan di terminal, lalu buka ulang SlopCam: winget install yt-dlp.FFmpeg"))
             : s.Video switch
             {
                 _ when _server.Clips.Error is { } error && s.Recording == "off" => (Bad, T("The recording failed", "Rekaman gagal"), Short(error)),
