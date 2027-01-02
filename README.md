@@ -45,7 +45,7 @@ Encoder AMD dan Intel, dan game milik orang lain, belum diuji. Kalau ada yang ti
 - Windows 10 atau 11 64-bit
 - HP Android 10 atau lebih baru. HP tanpa gyro juga bisa
 - PC dan HP di WiFi yang sama (5 GHz jauh lebih lancar; PC paling baik pakai kabel LAN)
-- ffmpeg, dipakai untuk mengambil gambar game:
+- ffmpeg, dipakai untuk mengambil gambar game (PASTE DI TERMINAL KOMPUTER KALIAN):
 
   ```powershell
   winget install yt-dlp.FFmpeg
